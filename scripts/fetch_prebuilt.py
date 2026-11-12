@@ -26,6 +26,12 @@ copies of the release assets, laid out as `<base>/<tag>/<asset>`. Each is tried
 before GitHub; a mirror that is down or lacks the tag costs a few seconds and the
 download goes to GitHub as before. The archive is checked against its manifest
 either way.
+
+COCKPIT_RELEASE_SERVER (optional, default https://github.com) is the forge the
+release lives on. A self-hosted server that runs the same release workflow serves
+its assets at the same `<server>/<repo>/releases/download/<tag>/<asset>` path and
+lists its releases at `<server>/api/v1/repos/<repo>/releases`: set it to fetch a
+candidate there before it is published on GitHub.
 """
 import argparse
 import hashlib
@@ -114,8 +120,19 @@ def asset_name(profile: str) -> str:
     return f"linorobot2-firmware-{profile}.tar.gz"
 
 
+def release_server() -> str:
+    return os.environ.get("COCKPIT_RELEASE_SERVER", "").strip().rstrip("/") or "https://github.com"
+
+
 def asset_url(profile: str, version: str, repo: str) -> str:
-    return f"https://github.com/{repo}/releases/download/{version}/{asset_name(profile)}"
+    return f"{release_server()}/{repo}/releases/download/{version}/{asset_name(profile)}"
+
+
+def releases_api_url(repo: str) -> str:
+    server = release_server()
+    if server == "https://github.com":
+        return f"https://api.github.com/repos/{repo}/releases?per_page=20"
+    return f"{server}/api/v1/repos/{repo}/releases?limit=20"
 
 
 def is_floating(version: str) -> bool:
@@ -181,7 +198,7 @@ def newest_release_tag(repo: str) -> str:
     during a candidate freeze -- the only release being `rc-YYYYMMDD` -- it
     answers 404 and every prebuilt fetch fails.
     """
-    url = f"https://api.github.com/repos/{repo}/releases?per_page=20"
+    url = releases_api_url(repo)
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     try:
         with urllib.request.urlopen(req, timeout=API_TIMEOUT_S) as resp:
