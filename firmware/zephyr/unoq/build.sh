@@ -12,6 +12,11 @@
 #
 # Everything runs in the Zephyr CI image (it carries SDK 1.0.1). The workdir is mounted
 # as /work, which is the path the module patch and the app CMakeLists name.
+#
+# UNOQ_WORK_VOLUME=<name>: the docker daemon cannot see this filesystem -- a CI job that is
+# itself a container, talking to the host's daemon, where `-v <job path>:/work` mounts an
+# empty host directory. The workdir is then copied into that named volume, built there, and
+# the build directory copied back; the volume is removed afterwards.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WORK=$(mkdir -p "${1:-$PWD/zephyr-work}" && cd "${1:-$PWD/zephyr-work}" && pwd)
@@ -71,9 +76,20 @@ fi
 #   buffer -- and the transport's args pointer is read from the wrong offset (a bus fault at
 #   the first ping, 2026-10-05).
 
+MOUNT="$WORK"
+if [ -n "${UNOQ_WORK_VOLUME:-}" ]; then
+  MOUNT=$UNOQ_WORK_VOLUME
+  STAGE="$UNOQ_WORK_VOLUME-stage"
+  trap 'docker rm -f "$STAGE" >/dev/null 2>&1; docker volume rm -f "$UNOQ_WORK_VOLUME" >/dev/null 2>&1' EXIT
+  docker volume create "$UNOQ_WORK_VOLUME" >/dev/null
+  docker create --name "$STAGE" -v "$UNOQ_WORK_VOLUME:/work" "$IMAGE" true >/dev/null
+  docker cp "$WORK/." "$STAGE:/work/"
+  # docker cp lands as root: hand /work to the build's user.
+  docker run --rm -u 0 -v "$UNOQ_WORK_VOLUME:/work" "$IMAGE" chown -R "$(id -u):$(id -g)" /work
+fi
 docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
   -e ZEPHYR_SDK_INSTALL_DIR=/opt/toolchains/zephyr-sdk-1.0.1 \
-  -v "$WORK:/work" -w /work "$IMAGE" bash -c "
+  -v "$MOUNT:/work" -w /work "$IMAGE" bash -c "
 set -e
 [ -d zephyrproject/.west ] || west init -m https://github.com/zephyrproject-rtos/zephyr --mr $ZEPHYR_REV zephyrproject
 cd zephyrproject
@@ -85,5 +101,9 @@ pip install -q catkin_pkg lark empy==3.3.4 colcon-common-extensions
 $PREP
 west build -p always -b arduino_uno_q -d /work/build-$APP /work/unoq_$APP -- $EXTRA_CMAKE
 "
+if [ -n "${UNOQ_WORK_VOLUME:-}" ]; then
+  rm -rf "$WORK/build-$APP"
+  docker cp "$STAGE:/work/build-$APP" "$WORK/build-$APP"
+fi
 ls -la "$WORK/build-$APP/zephyr/zephyr.bin" "$WORK/build-$APP/zephyr/zephyr.elf"
 echo "$DISTRO" > "$LIBUROS/.lino_built"

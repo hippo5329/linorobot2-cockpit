@@ -23,6 +23,13 @@ on:
     tags: ['[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]', 'rc-*']
   workflow_dispatch:
 
+env:
+  # As in ci.yml: micro_ros_platformio runs `python3 -m pip install catkin-pkg` inside
+  # the PlatformIO build, where no --break-system-packages of ours reaches it, and a
+  # runner image without setup-python refuses it (PEP 668). Every job is a throwaway
+  # container.
+  PIP_BREAK_SYSTEM_PACKAGES: "1"
+
 permissions:
   contents: write
   packages: write
@@ -67,6 +74,29 @@ jobs:
             ~/.platformio/.cache
             ~/.platformio/packages
           key: pio-release-${{ matrix.profile }}-${{ hashFiles('firmware/common/platformio_base.ini', 'firmware/platformio.ini') }}
+      - name: Tools the hosted image has and a container image may not
+        run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            if [ -n "${APT_PROXY:-}" ]; then
+              printf '%s\n' \
+                "Acquire::http::Proxy \"$APT_PROXY\";" \
+                'Acquire::https::Proxy "DIRECT";' \
+                'Acquire::Retries "2";' \
+                'Acquire::http::Timeout "20";' \
+                'Acquire::https::Timeout "20";' | sudo tee /etc/apt/apt.conf.d/01proxy >/dev/null
+            fi
+            sudo rm -rf /var/lib/apt/lists/partial
+            timeout 120 sudo apt-get update -qq || {
+              echo "::warning::apt-get update failed or hung through ${APT_PROXY:-no proxy}; retrying direct"
+              sudo rm -f /etc/apt/apt.conf.d/01proxy
+              sudo rm -rf /var/lib/apt/lists/partial
+              timeout 180 sudo apt-get update -qq
+            }
+            sudo apt-get install -y -qq --no-install-recommends cmake
+          fi
+          cmake --version | head -1
+          git config --global http.lowSpeedLimit 1000
+          git config --global http.lowSpeedTime 60
       - run: pip install --break-system-packages --upgrade platformio pyyaml
       # A self-hosted build host usually already has these packages from earlier
       # builds -- 4.4 GB: both platforms, every toolchain and framework. A job
@@ -157,6 +187,10 @@ jobs:
       - name: The Arduino libraries the firmware compiles (from platformio_base.ini)
         run: python3 firmware/host/fetch_libdeps.py "$RUNNER_TEMP/libdeps"
       - name: Build the image (Zephyr ${{ matrix.distro }})
+        env:
+          # A self-hosted runner's job is a container on the host's daemon, which cannot
+          # mount the job's own paths: build.sh stages the workdir in this volume instead.
+          UNOQ_WORK_VOLUME: ${{ github.server_url != 'https://github.com' && format('unoq-work-{0}-{1}', github.run_id, matrix.distro) || '' }}
         run: |
           MICROROS_DISTRO=${{ matrix.distro }} LINO_LIBDEPS="$RUNNER_TEMP/libdeps" \
           FW_GIT_REV=$(git rev-parse --short=7 HEAD) \
