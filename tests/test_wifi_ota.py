@@ -26,11 +26,18 @@ def _md5(b) -> str:
     return hashlib.md5(b if isinstance(b, bytes) else b.encode()).hexdigest()
 
 
+def _sha256(b) -> str:
+    return hashlib.sha256(b if isinstance(b, bytes) else b.encode()).hexdigest()
+
+
 class FakeOtaBoard:
     """One OTA session at a time, on 127.0.0.1."""
 
-    def __init__(self, password="", accept=(0, 100), corrupt=False, ack_every=3):
+    def __init__(self, password="", accept=(0, 100), corrupt=False, ack_every=3, protocol="md5"):
+        self.password = password
         self.password_md5 = _md5(password) if password else ""
+        self.password_sha256 = _sha256(password) if password else ""
+        self.protocol = protocol
         self.accept, self.corrupt, self.ack_every = accept, corrupt, ack_every
         self.received = None
         self.kind = None
@@ -51,12 +58,23 @@ class FakeOtaBoard:
         if cmd not in self.accept:
             self.udp.sendto(b"ERR: no partition", peer)
             return
-        if self.password_md5:
-            nonce = _md5("nonce")
-            self.udp.sendto(f"AUTH {nonce}".encode(), peer)
-            auth, peer = self.udp.recvfrom(256)
-            _, cnonce, response = auth.decode().split()
-            if response != _md5(f"{self.password_md5}:{nonce}:{cnonce}"):
+        if self.password:
+            if self.protocol == "sha256":
+                nonce = _sha256("nonce")
+                self.udp.sendto(f"AUTH {nonce}".encode(), peer)
+                auth, peer = self.udp.recvfrom(512)
+                _, cnonce, response = auth.decode().split()
+                derived = hashlib.pbkdf2_hmac(
+                    "sha256", self.password_sha256.encode(), f"{nonce}:{cnonce}".encode(), 10000
+                ).hex()
+                expected = _sha256(f"{derived}:{nonce}:{cnonce}")
+            else:
+                nonce = _md5("nonce")
+                self.udp.sendto(f"AUTH {nonce}".encode(), peer)
+                auth, peer = self.udp.recvfrom(256)
+                _, cnonce, response = auth.decode().split()
+                expected = _md5(f"{self.password_md5}:{nonce}:{cnonce}")
+            if response != expected:
                 self.udp.sendto(b"Authentication Failed", peer)
                 return
         self.udp.sendto(b"OK", peer)
@@ -129,6 +147,28 @@ def test_an_old_board_refusing_the_env_points_at_usb():
 def test_the_auth_response_is_the_cores_digest():
     cnonce, resp = ota_upload.auth_response("pw", "N", "f", 3, "m", "h")
     assert resp == _md5(f"{_md5('pw')}:N:{cnonce}") and len(cnonce) == 32
+
+
+def test_the_sha256_pbkdf2_password_answers_core_3_3_challenge():
+    board = FakeOtaBoard(password="s3cret", protocol="sha256")
+    ota_upload.upload("127.0.0.1", b"x" * 3000, "env", board.port, password="s3cret", timeout=5)
+    board.thread.join(5)
+    assert board.received == b"x" * 3000 and board.kind == 100
+
+
+def test_a_wrong_password_on_sha256_writes_nothing():
+    board = FakeOtaBoard(password="s3cret", protocol="sha256")
+    with pytest.raises(ota_upload.OtaError, match="password"):
+        ota_upload.upload("127.0.0.1", b"x" * 3000, "app", board.port, password="nope", timeout=3)
+    assert board.received is None
+
+
+def test_the_sha256_auth_response_matches_pbkdf2_hmac_sha256():
+    nonce = _sha256("nonce")
+    cnonce, resp = ota_upload.auth_response("pw", nonce, "f", 3, "m", "h")
+    assert len(cnonce) == 64 and len(resp) == 64
+    derived = hashlib.pbkdf2_hmac("sha256", _sha256("pw").encode(), f"{nonce}:{cnonce}".encode(), 10000).hex()
+    assert resp == _sha256(f"{derived}:{nonce}:{cnonce}")
 
 
 # ---------------------------------------------------------------- wifi_boards

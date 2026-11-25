@@ -48,6 +48,10 @@ def _md5(data) -> str:
     return hashlib.md5(data if isinstance(data, bytes) else data.encode()).hexdigest()
 
 
+def _sha256(data) -> str:
+    return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
+
+
 def local_address_for(host: str) -> str:
     """The address of this machine on the route to `host` -- what the board must
     connect back to. A connected UDP socket sends nothing; it only asks the
@@ -61,10 +65,21 @@ def local_address_for(host: str) -> str:
 
 
 def auth_response(password: str, nonce: str, filename: str, size: int,
-                  file_md5: str, host: str) -> tuple:
-    """(cnonce, response) for the board's AUTH challenge: the MD5 digest scheme
-    ArduinoOTA checks, md5(md5(password):nonce:cnonce)."""
-    cnonce = _md5(f"{filename}{size}{file_md5}{host}")
+                  file_md5: str, host: str, use_md5_password: bool = False) -> tuple:
+    """(cnonce, response) for the board's AUTH challenge.
+
+    ESP32 Arduino Core 3.3.1+ sends a 64-char SHA-256 nonce and checks
+    PBKDF2-HMAC-SHA256 (10000 iterations); older cores send a 32-char nonce
+    and check md5(md5(password):nonce:cnonce).
+    """
+    cnonce_text = f"{filename}{size}{file_md5}{host}"
+    if len(nonce) == 64:
+        cnonce = _sha256(cnonce_text)
+        pw_hash = _md5(password) if use_md5_password else _sha256(password)
+        salt = f"{nonce}:{cnonce}"
+        derived = hashlib.pbkdf2_hmac("sha256", pw_hash.encode(), salt.encode(), 10000).hex()
+        return cnonce, _sha256(f"{derived}:{nonce}:{cnonce}")
+    cnonce = _md5(cnonce_text)
     return cnonce, _md5(f"{_md5(password)}:{nonce}:{cnonce}")
 
 
