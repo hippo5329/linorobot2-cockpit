@@ -66,6 +66,7 @@
 #include "tools/tools.h"
 #include "hw_factory.h"
 #include "mcu_env.h"
+#include "cam_bridge.h"
 #if defined(ESP32) || defined(ARDUINO_ARCH_ESP32)
 #include <esp_bt.h>
 static esp_err_t bt_release_err = ESP_FAIL;
@@ -743,7 +744,7 @@ bool createEntities();
 bool destroyEntities();
 void fullStop();
 // The wheels stop and the LiDAR forwarder goes quiet before the first OTA byte.
-[[maybe_unused]] static void otaStart() { fullStop(); pauseLidar(); }
+[[maybe_unused]] static void otaStart() { fullStop(); pauseLidar(); pauseCamBridge(); }
 void moveBase();
 void publishData();
 static void reportSampleAge();
@@ -1566,6 +1567,7 @@ void setup()
         range_msg->header.frame_id =
             micro_ros_string_utilities_set(range_msg->header.frame_id, envPrefixed("sonar_link"));
     initLidar(); // after wifi connected
+    initCamBridge();
     sim_lidar_on = envFlag("sim_ld19", true);
     // The emulator is built only when simulation mode asks for it. As a static
     // object its 176 bytes sat in .bss on every board, real LiDAR or not; on
@@ -1910,6 +1912,7 @@ void loop() {
     }
     runWifis();
     runOta();
+    pollCamBridge();
     wdtFeed();
 #ifdef LINO_HOST
     hostLoopDelay();

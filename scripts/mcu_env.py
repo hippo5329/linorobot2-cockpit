@@ -815,6 +815,20 @@ def hardware_env(params: dict) -> dict:
     laser = gen_firmware_header.gen_robot_description.effective_geometry(params)["laser"]
     env["lidar_x"] = float(laser["x"])
 
+    cam_uart = tgt.get("camera_uart", {}) or {}
+    if isinstance(cam_uart, dict) and cam_uart.get("rx_pin") is not None:
+        env["cam_rx"] = int(cam_uart["rx_pin"])
+        if cam_uart.get("tx_pin") is not None:
+            env["cam_tx"] = int(cam_uart["tx_pin"])
+        if cam_uart.get("baudrate") is not None:
+            env["cam_baud"] = int(cam_uart["baudrate"])
+        if cam_uart.get("server_ip"):
+            env["cam_ip"] = str(cam_uart["server_ip"])
+        if cam_uart.get("udp_port") is not None:
+            env["cam_port"] = int(cam_uart["udp_port"])
+        if cam_uart.get("ctrl_port") is not None:
+            env["cam_ctrl_port"] = int(cam_uart["ctrl_port"])
+
     i2c = pins.get("i2c", {}) or {}
     if "sda" in i2c and "scl" in i2c:
         env["i2c_sda"] = i2c["sda"]
