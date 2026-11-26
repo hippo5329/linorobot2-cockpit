@@ -257,7 +257,8 @@ def implausible(label, box, w, h, fx, fy, z, slack=1.33):
 # Low things the legs cannot walk over or through: under climb_height, so the depth calls them floor, and under
 # the LiDAR's plane. The robot stuck in a slipper (2026-11-09). Named by the detector, the floor under the box is
 # an obstacle in camera/obstacle_scan whatever its height.
-NO_AVOID = frozenset(("door", "window", "curtain", "rug", "mat", "yoga_mat", "clock", "television", "computer_monitor"))
+NO_AVOID = frozenset(("door", "window", "curtain", "clock", "television", "computer_monitor"))
+FLAT_MATS = frozenset(("rug", "mat", "yoga_mat"))
 AVOID = frozenset(("slipper", "shoe", "sock", "cable", "power_strip", "toy", "ball", "towel", "book", "dumbbell",
                    "charger", "umbrella", "chair", "chair_leg", "table", "table_leg", "metal_bar", "furniture_leg",
                    "stool", "suitcase", "trash_can", "box", "bag", "backpack", "basket", "fan", "heater"))
@@ -596,7 +597,10 @@ def main():
                     if why:
                         refused.append(f"{label} ({why})")
                         continue
-                if fit and label not in NO_AVOID and (label in AVOID or y2 > h * 0.45) and score >= self.avoid_score:
+                if fit and label in FLAT_MATS and o.get("raised", 0.0) < 0.25:
+                    # Flat mat/rug under climb_height (1.5 cm): drivable, do not avoid
+                    o["avoid"] = False
+                elif fit and label not in NO_AVOID and (label in AVOID or y2 > h * 0.45) and score >= self.avoid_score:
                     low.append(avoid_points((x1, y1, x2, y2), X, Y, floor, obst))
                     o["avoid"] = True
                 objs.append(o)
