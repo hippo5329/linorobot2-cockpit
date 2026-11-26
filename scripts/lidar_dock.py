@@ -157,6 +157,63 @@ class ScanMatcher2D:
                         best = (float(x), float(y), float(th))
         return self._icp(pts, best[0], best[1], best[2], max_it=20)
 
+    def match_global(
+        self,
+        cur_pts,
+        x_range: tuple[float, float] = (0.0, 2.0),
+        y_range: tuple[float, float] = (-0.7, 0.7),
+        step_xy: float = 0.12,
+        step_deg: float = 10.0,
+        top_k: int = 3,
+    ):
+        """Coarse full-360° search over a hallway box, refining top distinct candidates."""
+        pts = np.asarray(cur_pts, dtype=np.float64)
+        if len(pts) < 30:
+            return None
+        sub = pts[::3] if len(pts) > 150 else pts
+        xs = np.arange(x_range[0], x_range[1] + 1e-6, step_xy)
+        ys = np.arange(y_range[0], y_range[1] + 1e-6, step_xy)
+        ths = np.arange(-math.pi, math.pi, math.radians(step_deg))
+
+        candidates = []
+        for th in ths:
+            c, s = math.cos(th), math.sin(th)
+            rx = c * sub[:, 0] - s * sub[:, 1]
+            ry = s * sub[:, 0] + c * sub[:, 1]
+            for x in xs:
+                ix = np.round((rx + x - self.xmin) / self.res).astype(np.int32)
+                mx = (ix >= 0) & (ix < self.nx)
+                for y in ys:
+                    iy = np.round((ry + y - self.ymin) / self.res).astype(np.int32)
+                    m = mx & (iy >= 0) & (iy < self.ny)
+                    if m.sum() < 20:
+                        continue
+                    sc = float(self.grid[ix[m], iy[m]].sum() + (len(sub) - m.sum()) * self.max_dist) / len(sub)
+                    candidates.append((sc, float(x), float(y), float(th)))
+
+        if not candidates:
+            return None
+        candidates.sort(key=lambda item: item[0])
+
+        distinct = []
+        for _, cx, cy, cth in candidates:
+            if all(
+                math.hypot(cx - dx, cy - dy) > 0.25 or abs(wrap_rad(cth - dth)) > math.radians(25.0)
+                for dx, dy, dth in distinct
+            ):
+                distinct.append((cx, cy, cth))
+                if len(distinct) >= top_k:
+                    break
+
+        best_res = None
+        for cx, cy, cth in distinct:
+            res = self.match(pts, cx, cy, cth, search_xy=max(0.14, step_xy * 1.3), search_deg=max(10.0, step_deg * 1.2))
+            if res is None:
+                continue
+            if best_res is None or (res[3] > best_res[3] + 0.02) or (abs(res[3] - best_res[3]) <= 0.02 and res[4] < best_res[4]):
+                best_res = res
+        return best_res
+
 
 def record_reference_scan(ref_path: str, scan_topic: str = "/scan_raw", duration: float = 3.0) -> int:
     import rclpy
@@ -310,6 +367,38 @@ def run_dock_controller(args) -> int:
                 statistics.median(rmses),
             )
 
+        def measure_pose_global(self, x_range=(0.0, 2.0), y_range=(-0.7, 0.7), n_scans=3):
+            xs, ys, ths, inls, rmses = [], [], [], [], []
+            last_seq = self.scan_seq
+            t0 = time.time()
+            init_x = init_y = init_th = 0.0
+            while len(xs) < n_scans and time.time() - t0 < 8.0:
+                rclpy.spin_once(self, timeout_sec=0.02)
+                if self.scan_seq != last_seq and self.latest_scan is not None:
+                    last_seq = self.scan_seq
+                    pts = self.scan_to_pts(self.latest_scan)
+                    if not xs:
+                        res = self.matcher.match_global(pts, x_range=x_range, y_range=y_range)
+                    else:
+                        res = self.matcher.match_fast(pts, init_x, init_y, init_th)
+                    if res is not None:
+                        x, y, th, inl, rmse = res
+                        xs.append(x)
+                        ys.append(y)
+                        ths.append(th)
+                        inls.append(inl)
+                        rmses.append(rmse)
+                        init_x, init_y, init_th = x, y, th
+            if not xs:
+                return None
+            return (
+                statistics.median(xs),
+                statistics.median(ys),
+                statistics.median(ths),
+                statistics.median(inls),
+                statistics.median(rmses),
+            )
+
         def drive_pulse(self, vx: float, vy: float, wz: float, dur: float, tilt_limit: float = 4.0) -> str:
             t0 = time.time()
             reason = "time"
@@ -336,13 +425,29 @@ def run_dock_controller(args) -> int:
     ctrl = DockController(matcher, ref["imu_yaw"], args.scan_topic)
     try:
         ctrl.spin_for(1.2)
-        p0 = ctrl.measure_pose(0.0, 0.0, 0.0, search_xy=0.45, search_deg=25.0)
-        if p0 is None:
-            print("ERROR: failed to acquire initial scan match", file=sys.stderr)
+        if args.mode == "redock" and args.global_search:
+            p0 = ctrl.measure_pose_global((0.0, args.global_x_max), (-args.global_y_max, args.global_y_max))
+        else:
+            p0 = ctrl.measure_pose(0.0, 0.0, 0.0, search_xy=0.45, search_deg=25.0)
+            if args.mode == "redock" and (p0 is None or p0[3] < args.min_inliers):
+                inl_str = f"{p0[3]:.2f}" if p0 is not None else "none"
+                print(
+                    f"Local scan match low (inl={inl_str} < {args.min_inliers:.2f}); "
+                    f"running global 360-deg search (x=[0,{args.global_x_max}], y=[±{args.global_y_max}])...",
+                    flush=True,
+                )
+                p0 = ctrl.measure_pose_global((0.0, args.global_x_max), (-args.global_y_max, args.global_y_max))
+        if p0 is None or p0[3] < args.min_inliers:
+            inl_str = f"{p0[3]:.2f}" if p0 is not None else "none"
+            print(
+                f"ABORT: initial scan match inlier fraction too low (inl={inl_str} < {args.min_inliers:.2f})",
+                file=sys.stderr,
+            )
             return 1
         print(
             f"START pose: x={p0[0]:+.4f} y={p0[1]:+.4f} th={math.degrees(p0[2]):+.2f}deg "
-            f"bat={ctrl.bat_now():.3f}V roll={ctrl.roll:+.2f} pitch={ctrl.pitch:+.2f}",
+            f"inl={p0[3]:.2f} rmse={p0[4]*1000:.1f}mm bat={ctrl.bat_now():.3f}V "
+            f"roll={ctrl.roll:+.2f} pitch={ctrl.pitch:+.2f}",
             flush=True,
         )
 
@@ -420,15 +525,60 @@ def run_dock_controller(args) -> int:
                     ctrl.drive_pulse(0.0, 0.0, wz, abs(math.radians(args.offset_deg)) / 0.50, args.tilt_limit)
                     ctrl.spin_for(0.5)
 
-        init_x = args.undock_dist if args.mode in ("undock-redock", "offset-redock") else p0[0]
-        init_y = args.offset_y if args.mode == "offset-redock" else p0[1]
-        p = ctrl.measure_pose(init_x, init_y, None, search_xy=0.55, search_deg=35.0)
+        if args.mode in ("undock-redock", "offset-redock"):
+            init_x = args.undock_dist
+            init_y = args.offset_y if args.mode == "offset-redock" else p0[1]
+            p = ctrl.measure_pose(init_x, init_y, None, search_xy=0.55, search_deg=35.0)
+        else:
+            p = p0
+        if p is None or p[3] < args.min_inliers:
+            inl_str = f"{p[3]:.2f}" if p is not None else "none"
+            print(f"ABORT: approach scan match lost (inl={inl_str} < {args.min_inliers:.2f})", file=sys.stderr)
+            return 1
         v_undocked = ctrl.bat_now(1.5)
         print(
             f"APPROACH pose: x={p[0]:+.4f} y={p[1]:+.4f} th={math.degrees(p[2]):+.2f}deg "
             f"inl={p[3]:.2f} rmse={p[4]*1000:.1f}mm bat={v_undocked:.3f}V",
             flush=True,
         )
+
+        if args.mode == "redock" and (abs(math.degrees(p[2])) > 20.0 or p[0] > 0.75 or abs(p[1]) > 0.25):
+            print("\n=== STEP 1.5: HALLWAY RECOVERY TO APPROACH POINT (0.50, 0.00, 0deg) ===", flush=True)
+            x, y, th, inl, rmse = p
+            for _ in range(12):
+                if abs(math.degrees(th)) <= 4.0:
+                    break
+                wz = -math.copysign(min(0.65, max(0.30, abs(th) * 1.5)), th)
+                dur = min(1.0, max(0.10, abs(th) / abs(wz) * 0.85))
+                ctrl.drive_pulse(0.0, 0.0, wz, dur, args.tilt_limit)
+                ctrl.spin_for(0.35)
+                p = ctrl.measure_pose(x, y, th, search_xy=0.25, search_deg=35.0)
+                if p is None or p[3] < args.min_inliers:
+                    print("ABORT: scan match lost during recovery rotation", file=sys.stderr)
+                    return 1
+                x, y, th, inl, rmse = p
+                print(f"  rec_rot: x={x:+.3f} y={y:+.3f} th={math.degrees(th):+.1f}deg inl={inl:.2f}", flush=True)
+
+            for _ in range(12):
+                dx = x - 0.50
+                if abs(dx) <= 0.08 and abs(y) <= 0.08 and abs(math.degrees(th)) <= 4.0:
+                    break
+                if abs(math.degrees(th)) > 4.0:
+                    wz = -math.copysign(min(0.50, max(0.25, abs(th) * 1.5)), th)
+                    ctrl.drive_pulse(0.0, 0.0, wz, min(0.6, max(0.08, abs(th) / abs(wz) * 0.85)), args.tilt_limit)
+                elif abs(dx) > 0.08:
+                    vx = -math.copysign(min(0.18, max(0.10, abs(dx) * 0.8)), dx)
+                    ctrl.drive_pulse(vx, 0.0, 0.0, min(1.2, max(0.15, abs(dx) / abs(vx) * 0.80)), args.tilt_limit)
+                else:
+                    vy = -math.copysign(min(0.18, max(0.12, abs(y) * 1.2)), y)
+                    ctrl.drive_pulse(0.0, vy, 0.0, min(0.8, max(0.12, abs(y) / abs(vy) * 0.80)), args.tilt_limit)
+                ctrl.spin_for(0.35)
+                p = ctrl.measure_pose(x, y, th, search_xy=0.30, search_deg=15.0)
+                if p is None or p[3] < args.min_inliers:
+                    print("ABORT: scan match lost during recovery approach", file=sys.stderr)
+                    return 1
+                x, y, th, inl, rmse = p
+                print(f"  rec_move: x={x:+.3f} y={y:+.3f} th={math.degrees(th):+.1f}deg inl={inl:.2f}", flush=True)
 
         print("\n=== STEP 2: 360-DEG LIDAR ALIGN ON FLOOR ===", flush=True)
         for step in range(1, 13):
@@ -448,6 +598,9 @@ def run_dock_controller(args) -> int:
                 ctrl.drive_pulse(0.0, vy, 0.0, min(0.6, max(0.07, abs(y) / abs(vy) * 0.85)), args.tilt_limit)
             ctrl.spin_for(0.35)
             p = ctrl.measure_pose(x, y, th, search_xy=0.20, search_deg=12.0)
+            if p is None or p[3] < args.min_inliers:
+                print("ABORT: scan match lost during floor alignment", file=sys.stderr)
+                return 1
 
         print("\n=== STEP 3: CLOSED-LOOP 360-DEG LIDAR REVERSE TO DOCK ===", flush=True)
         x, y, th, inl, rmse = p
@@ -533,6 +686,10 @@ def main():
     ap.add_argument("--seat-x", type=float, default=-0.008, help="Target x (m) for gentle spring seating push")
     ap.add_argument("--seat-timeout", type=float, default=1.0, help="Max duration (s) for gentle seating push")
     ap.add_argument("--tilt-limit", type=float, default=4.0, help="IMU roll/pitch stop limit in degrees")
+    ap.add_argument("--min-inliers", type=float, default=0.65, help="Minimum scan-match inlier fraction to proceed")
+    ap.add_argument("--global-search", action="store_true", help="Force full-360-deg hallway search before docking")
+    ap.add_argument("--global-x-max", type=float, default=2.0, help="Max x (m) for global hallway search")
+    ap.add_argument("--global-y-max", type=float, default=0.7, help="Max |y| (m) for global hallway search")
     args = ap.parse_args()
 
     if args.mode == "record":

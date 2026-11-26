@@ -671,6 +671,11 @@ solves both by matching the full 360° `/scan_raw` ring against a saved median d
 2. **Coarse-to-fine 2D scan matcher (`ScanMatcher2D`)**: builds a 2 cm truncated distance lookup
    grid for coarse pose acquisition, then refines `(x, y, θ)` with trimmed point-to-point 2D SVD
    ICP (`match_fast` tracks at 10 Hz during approach in a few milliseconds per scan, numpy-only).
+   When `--mode redock` starts far from the dock or at an arbitrary heading (local match inlier
+   fraction below `--min-inliers`, default `0.65`, or `--global-search`), `match_global` searches
+   the full 360° hallway box (`x ∈ [0, --global-x-max]`, `y ∈ [±--global-y-max]`), aborts safely
+   without moving if `inl < --min-inliers`, and rotates/approaches to `(0.50 m, 0.00 m, 0°)` before
+   entering fine alignment.
 3. **Two-stage approach + gentle spring seating**:
    - Aligns `|y| <= 8 mm` and `|θ| <= 1.2°` on the grippy floor (`x ≈ 0.30–0.65 m`) before entering
      the dock plate.

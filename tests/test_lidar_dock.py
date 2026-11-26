@@ -84,6 +84,26 @@ class TestLidarDock(unittest.TestCase):
         self.assertLess(abs(math.degrees(wrap_rad(fth - true_th))), 1.2)
         self.assertGreater(finl, 0.95)
 
+    def test_global_hallway_localization_any_heading(self):
+        ref = _synthetic_room_scan()
+        matcher = ScanMatcher2D(ref)
+
+        # Far-away arbitrary heading: x=+1.35m, y=-0.42m, th=+118deg (no initial guess)
+        true_x, true_y, true_th = 1.35, -0.42, math.radians(118.0)
+        c, s = math.cos(-true_th), math.sin(-true_th)
+        shifted = ref - np.array([true_x, true_y])
+        cur = np.column_stack((c * shifted[:, 0] - s * shifted[:, 1], s * shifted[:, 0] + c * shifted[:, 1]))
+        rng = np.random.default_rng(7)
+        cur = cur + rng.normal(0.0, 0.004, size=cur.shape)
+        cur = cur[rng.random(len(cur)) > 0.12]
+
+        gx, gy, gth, ginl, grmse = matcher.match_global(cur, x_range=(0.0, 2.0), y_range=(-0.7, 0.7))
+        self.assertLess(abs(gx - true_x), 0.015)
+        self.assertLess(abs(gy - true_y), 0.015)
+        self.assertLess(abs(math.degrees(wrap_rad(gth - true_th))), 1.5)
+        self.assertGreater(ginl, 0.90)
+        self.assertLess(grmse, 0.015)
+
 
 if __name__ == "__main__":
     unittest.main()
