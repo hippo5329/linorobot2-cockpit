@@ -1476,3 +1476,11 @@ micro-ROS repo in the lyrical set builds from `lyrical`; `ros2/rclc` stays on
 `ros2` branch, which is where they release from. Upstream is not developing this
 package any more, so the fork is ours to keep correct -- and unpinned branches
 in a build recipe are a failure waiting for a date, not a version.
+
+### Arduino core 3.3+ OTA authentication (`PBKDF2-HMAC-SHA256`)
+
+ESP32 Arduino core 3.3+ switched `ArduinoOTA` from a 32-character hex MD5 challenge nonce to a
+64-character hex SHA-256 nonce authenticated with PBKDF2-HMAC-SHA256 (10,000 iterations, using the
+nonce as salt). `scripts/ota_upload.py:auth_response()` inspects the nonce length: 64-char hex
+nonces use `hashlib.pbkdf2_hmac('sha256', ...)`, while legacy 32-char nonces keep the original MD5
+challenge-response so both core 2.x and core 3.x boards remain flashable over Wi-Fi.

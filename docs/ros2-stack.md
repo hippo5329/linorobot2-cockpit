@@ -657,3 +657,26 @@ It used to stand in for any comm mode but `serial`, which meant a `topic` board'
 was published and read by nothing. Without one of the cases above, a board whose simulated
 `serial` scan has no port prints `[bringup] NO /scan: ...` and starts no LiDAR driver: that
 LiDAR is the robot computer's, and Sim mode cannot raycast into it.
+
+---
+
+### 360-degree LiDAR scan-matched docking (`scripts/lidar_dock.py`)
+
+Odometry alone drifts on smooth charging plates and mecanum rollers, and a single lateral LiDAR ray
+breaks down whenever the beam sweeps past an open hallway or doorway jamb. `scripts/lidar_dock.py`
+solves both by matching the full 360° `/scan_raw` ring against a saved median docked reference scan:
+
+1. **Record once at the dock** (`--mode record --ref <path>.json`): captures a 1°-binned median
+   360° reference scan, docked battery voltage, and IMU roll/pitch/yaw.
+2. **Coarse-to-fine 2D scan matcher (`ScanMatcher2D`)**: builds a 2 cm truncated distance lookup
+   grid for coarse pose acquisition, then refines `(x, y, θ)` with trimmed point-to-point 2D SVD
+   ICP (`match_fast` tracks at 10 Hz during approach in a few milliseconds per scan, numpy-only).
+3. **Two-stage approach + gentle spring seating**:
+   - Aligns `|y| <= 8 mm` and `|θ| <= 1.2°` on the grippy floor (`x ≈ 0.30–0.65 m`) before entering
+     the dock plate.
+   - Reverses under 10 Hz closed-loop LiDAR lateral + heading control
+     (`vy = -crab_ff * |vx| - 1.6 * y`, `wz = -2.2 * θ`), cancelling systematic reverse crab on
+     mecanum rollers while holding `|y|` within a few millimetres.
+   - Once at `x <= 5 mm`, executes a slow (`-0.045 m/s`) spring-seating push down to `--seat-x`
+     (default `-8 mm`) guarded by a tight relative IMU pitch limit (`-1.8°` from level) so the
+     charging contacts compress firmly without climbing the backplate.
