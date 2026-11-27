@@ -13,7 +13,7 @@
 //       * When a UART `PING\n` arrives and OTA wasn't explicitly requested,
 //         Wi-Fi turns back OFF automatically.
 //
-// USB Serial (UART0, 115200) provisioning commands:
+// Commands (UART1 from base controller, USB Serial 115200, or HTTP /control):
 //   SET ssid=<val> | psk=<val> | ota_pw=<val> | name=<val> | wifi_mode=always|on_demand
 //   SET fps=<1-30> | quality=<10-40> | frame=<qqvga|qvga|vga> | vflip=<0|1> | hmirror=<0|1> | xclk=<5-24>
 //   STATUS | REBOOT | OTA <sec>
@@ -22,6 +22,7 @@
 #include <ArduinoOTA.h>
 #include <Preferences.h>
 #include <WiFi.h>
+#include <WiFiUdp.h>
 #include <esp_camera.h>
 #include <esp_http_server.h>
 #include <esp_wifi.h>
@@ -31,23 +32,29 @@ namespace {
 // UART1 link to base controller (matches hexacam / GOOUUU S3-CAM free pins)
 constexpr int kUartRx = 1;
 constexpr int kUartTx = 2;
-constexpr uint32_t kUartBaud = 1500000;
+constexpr uint32_t kUartBaud = 2000000;
 constexpr size_t kChunkMax = 1024;
+constexpr size_t kHdrLen = 14;
+constexpr size_t kMaxFrame = kHdrLen + kChunkMax + 2;
 constexpr uint32_t kNoHostFailsafeMs = 30000;
 
 // Binary packet header (14 bytes) + payload + 2-byte CRC16-CCITT
 // [0..1]   0xAA 0x55
-// [2]      type (0x01=JPEG chunk, 0x02=status JSON)
+// [2]      type (0x01=JPEG, 0x02=status, 0x04=uROS TX, 0x05=uROS RX, 0x06=LD19 TX, 0x07=ctrl/event)
 // [3..4]   frame_id (uint16 LE)
 // [5]      chunk_idx (uint8)
 // [6]      chunk_cnt (uint8)
 // [7..10]  timestamp_ms (uint32 LE)
 // [11..12] payload_len (uint16 LE)
-// [13]     flags (bit0=wifi_on, bit1=cam_ok, bit2=ota_requested)
+// [13]     flags (bit0=wifi_on, bit1=cam_ok, bit2=ota_requested, bit3=backup_active)
 constexpr uint8_t kSync0 = 0xAA;
 constexpr uint8_t kSync1 = 0x55;
 constexpr uint8_t kTypeJpeg = 0x01;
 constexpr uint8_t kTypeStatus = 0x02;
+constexpr uint8_t kTypeUrosTx = 0x04;
+constexpr uint8_t kTypeUrosRx = 0x05;
+constexpr uint8_t kTypeLidarTx = 0x06;
+constexpr uint8_t kTypeCtrl = 0x07;
 
 struct FrameDef {
     const char* name;
@@ -79,7 +86,7 @@ uint16_t crc16_ccitt(const uint8_t* data, size_t len, uint16_t crc = 0xFFFF) {
 // Persistent settings (NVS namespace "s3cam")
 Preferences prefs;
 String ssid, psk, ota_pw, dev_name = "mc200-cam";
-String wifi_mode = "always";  // "always" or "on_demand"
+String wifi_mode = "on_demand";  // "always" or "on_demand"
 framesize_t frame_sz = FRAMESIZE_QVGA;
 int quality = 12;
 int fps = 5;
@@ -109,6 +116,24 @@ uint32_t http_frames_sent = 0;
 uint32_t capture_fails = 0;
 uint32_t last_frame_ms = 0;
 uint32_t last_status_ms = 0;
+uint32_t last_wifi_retry_ms = 0;
+
+// Redundant backup Wi-Fi relay state (when Yahboom Wi-Fi stalls, S3-CAM takes over UDP :8888/:8889/:8890/:8891)
+bool backup_active = false;
+bool backup_udp_open = false;
+IPAddress backup_host_ip(10, 7, 0, 31);
+uint16_t backup_agent_port = 8888;
+uint16_t backup_lidar_port = 8889;
+uint16_t backup_cam_port = 8890;
+uint16_t backup_ctrl_port = 8891;
+uint32_t backup_down_since_ms = 0;
+uint32_t b_uros_tx = 0;
+uint32_t b_uros_rx = 0;
+uint32_t b_ld_tx = 0;
+uint32_t b_cam_tx = 0;
+WiFiUDP backup_uros_udp;
+WiFiUDP backup_tx_udp;
+WiFiUDP backup_ctrl_udp;
 
 void load_settings() {
     prefs.begin("s3cam", true);
@@ -116,8 +141,8 @@ void load_settings() {
     psk = prefs.getString("psk", "");
     ota_pw = prefs.getString("ota_pw", "");
     dev_name = prefs.getString("name", "mc200-cam");
-    wifi_mode = prefs.getString("wifi_mode", "always");
-    if (wifi_mode != "always" && wifi_mode != "on_demand") wifi_mode = "always";
+    wifi_mode = prefs.getString("wifi_mode", "on_demand");
+    if (wifi_mode != "always" && wifi_mode != "on_demand") wifi_mode = "on_demand";
     const String f = prefs.getString("frame", "qvga");
     frame_sz = FRAMESIZE_QVGA;
     for (const auto& k : kFrames) {
@@ -192,11 +217,23 @@ void uart_send_packet(uint8_t type, uint16_t fid, uint8_t cidx, uint8_t ccnt, ui
     hdr[10] = static_cast<uint8_t>((ts_ms >> 24) & 0xFF);
     hdr[11] = static_cast<uint8_t>(plen & 0xFF);
     hdr[12] = static_cast<uint8_t>(plen >> 8);
-    hdr[13] = (wifi_on ? 0x01 : 0x00) | (cam_ok ? 0x02 : 0x00) | (ota_requested ? 0x04 : 0x00);
+    hdr[13] = (wifi_on ? 0x01 : 0x00) | (cam_ok ? 0x02 : 0x00) | (ota_requested ? 0x04 : 0x00) |
+              (backup_active ? 0x08 : 0x00);
 
     uint16_t crc = crc16_ccitt(hdr + 2, 12);
     if (plen > 0) crc = crc16_ccitt(payload, plen, crc);
     uint8_t tail[2] = {static_cast<uint8_t>(crc & 0xFF), static_cast<uint8_t>(crc >> 8)};
+
+    if (backup_active && backup_udp_open && WiFi.status() == WL_CONNECTED &&
+        (type == kTypeJpeg || type == kTypeStatus)) {
+        if (backup_tx_udp.beginPacket(backup_host_ip, backup_cam_port)) {
+            backup_tx_udp.write(hdr, sizeof hdr);
+            if (plen > 0) backup_tx_udp.write(payload, plen);
+            backup_tx_udp.write(tail, 2);
+            if (backup_tx_udp.endPacket()) ++b_cam_tx;
+        }
+        return;
+    }
 
     Serial1.write(hdr, sizeof hdr);
     if (plen > 0) Serial1.write(payload, plen);
@@ -205,30 +242,34 @@ void uart_send_packet(uint8_t type, uint16_t fid, uint8_t cidx, uint8_t ccnt, ui
 }
 
 void format_status_json(char* buf, size_t sz) {
+    const uint32_t now = millis();
     snprintf(buf, sz,
              "{\"name\":\"%s\",\"sensor\":\"%s\",\"cam_ok\":%d,\"frame\":\"%s\",\"quality\":%d,\"fps\":%d,"
              "\"vflip\":%d,\"hmirror\":%d,\"xclk\":%d,\"wifi_mode\":\"%s\",\"wifi_on\":%d,\"ip\":\"%s\","
              "\"rssi\":%d,\"ota_req\":%d,\"host_seen\":%d,\"uart_frames\":%u,\"uart_bytes\":%u,"
-             "\"uart_cmds\":%u,\"http_frames\":%u,\"fails\":%u,\"uptime_s\":%u,\"heap\":%u,\"psram\":%u}",
+             "\"uart_cmds\":%u,\"http_frames\":%u,\"fails\":%u,\"uptime_s\":%u,\"heap\":%u,\"psram\":%u,"
+             "\"backup\":%d,\"b_uros_tx\":%u,\"b_uros_rx\":%u,\"b_ld_tx\":%u,\"b_cam_tx\":%u}",
              dev_name.c_str(), sensor_name, cam_ok ? 1 : 0, frame_name(frame_sz), quality, fps, vflip ? 1 : 0,
              hmirror ? 1 : 0, xclk_mhz, wifi_mode.c_str(), wifi_on ? 1 : 0,
              (wifi_on && WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString().c_str() : "",
              (wifi_on && WiFi.status() == WL_CONNECTED) ? static_cast<int>(WiFi.RSSI()) : 0, ota_requested ? 1 : 0,
              host_seen ? 1 : 0, static_cast<unsigned>(uart_frames_sent), static_cast<unsigned>(uart_bytes_sent),
              static_cast<unsigned>(uart_cmds_rx), static_cast<unsigned>(http_frames_sent),
-             static_cast<unsigned>(capture_fails), static_cast<unsigned>(millis() / 1000),
-             static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getFreePsram()));
+             static_cast<unsigned>(capture_fails), static_cast<unsigned>(now / 1000),
+             static_cast<unsigned>(ESP.getFreeHeap()), static_cast<unsigned>(ESP.getFreePsram()),
+             backup_active ? 1 : 0, static_cast<unsigned>(b_uros_tx), static_cast<unsigned>(b_uros_rx),
+             static_cast<unsigned>(b_ld_tx), static_cast<unsigned>(b_cam_tx));
 }
 
 void send_uart_status() {
-    char j[512];
+    char j[768];
     format_status_json(j, sizeof j);
     uart_send_packet(kTypeStatus, frame_seq, 0, 1, millis(), reinterpret_cast<const uint8_t*>(j), strlen(j));
 }
 
 // ---------------------------------------------------------------- HTTP + Wi-Fi
 esp_err_t status_handler(httpd_req_t* req) {
-    char j[512];
+    char j[768];
     format_status_json(j, sizeof j);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, j, HTTPD_RESP_USE_STRLEN);
@@ -277,7 +318,7 @@ esp_err_t stream_handler(httpd_req_t* req) {
 }
 
 esp_err_t control_handler(httpd_req_t* req) {
-    char q[192] = {}, val[32] = {};
+    char q[192] = {}, val[48] = {};
     bool reboot = false;
     if (httpd_req_get_url_query_str(req, q, sizeof q) == ESP_OK) {
         if (httpd_query_key_value(q, "wifi_mode", val, sizeof val) == ESP_OK) {
@@ -328,6 +369,34 @@ esp_err_t control_handler(httpd_req_t* req) {
     return r;
 }
 
+esp_err_t scan_handler(httpd_req_t* req) {
+    const int n = WiFi.scanNetworks(false, true);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    if (n < 0) {
+        return httpd_resp_send(req, "{\"error\":\"scan_failed\",\"aps\":[]}", HTTPD_RESP_USE_STRLEN);
+    }
+    String out;
+    out.reserve(2048);
+    out += "{\"count\":";
+    out += String(n);
+    out += ",\"aps\":[";
+    for (int i = 0; i < n; ++i) {
+        if (i > 0) out += ',';
+        String ss = WiFi.SSID(i);
+        ss.replace("\\", "\\\\");
+        ss.replace("\"", "\\\"");
+        char row[160];
+        snprintf(row, sizeof row, "{\"ssid\":\"%s\",\"bssid\":\"%s\",\"ch\":%d,\"rssi\":%d}",
+                 ss.c_str(), WiFi.BSSIDstr(i).c_str(), static_cast<int>(WiFi.channel(i)),
+                 static_cast<int>(WiFi.RSSI(i)));
+        out += row;
+    }
+    out += "]}";
+    WiFi.scanDelete();
+    return httpd_resp_send(req, out.c_str(), out.length());
+}
+
 void http_begin() {
     if (!ctl_httpd) {
         httpd_config_t c = HTTPD_DEFAULT_CONFIG();
@@ -338,9 +407,11 @@ void http_begin() {
             httpd_uri_t st = {"/status", HTTP_GET, status_handler, nullptr};
             httpd_uri_t cap = {"/capture", HTTP_GET, capture_handler, nullptr};
             httpd_uri_t ctl = {"/control", HTTP_GET, control_handler, nullptr};
+            httpd_uri_t sc = {"/scan", HTTP_GET, scan_handler, nullptr};
             httpd_register_uri_handler(ctl_httpd, &st);
             httpd_register_uri_handler(ctl_httpd, &cap);
             httpd_register_uri_handler(ctl_httpd, &ctl);
+            httpd_register_uri_handler(ctl_httpd, &sc);
         }
     }
     if (!str_httpd) {
@@ -379,8 +450,17 @@ void wifi_start() {
     Serial.printf("[s3cam] wifi ON (ssid=%s)\n", ssid.c_str());
 }
 
+void backup_stop_udp() {
+    if (backup_udp_open) {
+        backup_uros_udp.stop();
+        backup_ctrl_udp.stop();
+        backup_udp_open = false;
+    }
+}
+
 void wifi_stop() {
     if (!wifi_on) return;
+    backup_stop_udp();
     http_stop();
     if (net_started) {
         ArduinoOTA.end();
@@ -397,18 +477,46 @@ void handle_command(const String& line, Stream& reply) {
     String s = line;
     s.trim();
     if (s.isEmpty()) return;
-    if (s == "PING") {
+    if (s == "PING" || s.startsWith("PING ")) {
         host_seen = true;
         last_host_rx_ms = millis();
-        send_uart_status();
         // If Wi-Fi came on only via failsafe and we are in on_demand mode, turn it back off.
-        if (wifi_mode == "on_demand" && wifi_on && !ota_requested && !ota_in_progress) {
+        if (wifi_mode == "on_demand" && wifi_on && !ota_requested && !ota_in_progress && !backup_active) {
             wifi_stop();
         }
         return;
     }
+    if (s.startsWith("BACKUP ON")) {
+        char ip_s[32] = {};
+        unsigned ap = 8888, lp = 8889, cp = 8890, kp = 8891;
+        if (sscanf(s.c_str() + 9, "%31s %u %u %u %u", ip_s, &ap, &lp, &cp, &kp) >= 1) {
+            IPAddress parsed;
+            if (parsed.fromString(ip_s)) backup_host_ip = parsed;
+            backup_agent_port = static_cast<uint16_t>(ap);
+            backup_lidar_port = static_cast<uint16_t>(lp);
+            backup_cam_port = static_cast<uint16_t>(cp);
+            backup_ctrl_port = static_cast<uint16_t>(kp);
+        }
+        backup_active = true;
+        backup_down_since_ms = millis();
+        if (!wifi_on) wifi_start();
+        Serial.printf("[s3cam] BACKUP ON -> %s:%u/%u/%u/%u\n", backup_host_ip.toString().c_str(),
+                      (unsigned)backup_agent_port, (unsigned)backup_lidar_port, (unsigned)backup_cam_port,
+                      (unsigned)backup_ctrl_port);
+        return;
+    }
+    if (s == "BACKUP OFF") {
+        backup_active = false;
+        backup_down_since_ms = 0;
+        backup_stop_udp();
+        if (wifi_mode == "on_demand" && wifi_on && !ota_requested && !ota_in_progress) {
+            wifi_stop();
+        }
+        Serial.println("[s3cam] BACKUP OFF");
+        return;
+    }
     if (s == "STATUS") {
-        char j[512];
+        char j[768];
         format_status_json(j, sizeof j);
         reply.println(j);
         return;
@@ -537,6 +645,158 @@ void send_jpeg_over_uart() {
 
 String usb_buf, uart_buf;
 
+// Mixed ASCII + binary UART1 RX parser (from Yahboom)
+enum RxMode : uint8_t { RX_ASCII, RX_SYNC1, RX_HDR, RX_BODY };
+RxMode rx_mode = RX_ASCII;
+uint8_t rx_frame[kMaxFrame];
+size_t rx_pos = 0;
+size_t rx_need = 0;
+
+void handle_uart1_binary(uint8_t type, const uint8_t* payload, size_t plen) {
+    host_seen = true;
+    last_host_rx_ms = millis();
+    if (!backup_active || !backup_udp_open || WiFi.status() != WL_CONNECTED || plen == 0) return;
+    if (type == kTypeUrosTx) {
+        if (backup_uros_udp.beginPacket(backup_host_ip, backup_agent_port)) {
+            backup_uros_udp.write(payload, plen);
+            if (backup_uros_udp.endPacket()) ++b_uros_tx;
+        }
+    } else if (type == kTypeLidarTx) {
+        if (backup_tx_udp.beginPacket(backup_host_ip, backup_lidar_port)) {
+            backup_tx_udp.write(payload, plen);
+            if (backup_tx_udp.endPacket()) ++b_ld_tx;
+        }
+    }
+}
+
+void poll_uart1_mixed() {
+    uint8_t tmp[512];
+    for (int iter = 0; iter < 8; ++iter) {
+        const int avail = Serial1.available();
+        if (avail <= 0) break;
+        const int n = Serial1.readBytes(tmp, avail < static_cast<int>(sizeof tmp) ? avail : static_cast<int>(sizeof tmp));
+        if (n <= 0) break;
+        for (int i = 0; i < n; ++i) {
+            const uint8_t b = tmp[i];
+            switch (rx_mode) {
+                case RX_ASCII:
+                    if (b == kSync0) {
+                        rx_frame[0] = b;
+                        rx_mode = RX_SYNC1;
+                    } else if (b == '\r') {
+                        // ignore
+                    } else if (b == '\n') {
+                        if (!uart_buf.isEmpty()) {
+                            ++uart_cmds_rx;
+                            host_seen = true;
+                            last_host_rx_ms = millis();
+                            handle_command(uart_buf, Serial1);
+                            uart_buf = "";
+                        }
+                    } else if (b >= 0x20 && b < 0x7F && uart_buf.length() < 160) {
+                        uart_buf += static_cast<char>(b);
+                    }
+                    break;
+                case RX_SYNC1:
+                    if (b == kSync1) {
+                        rx_frame[1] = b;
+                        rx_pos = 2;
+                        rx_mode = RX_HDR;
+                    } else if (b == kSync0) {
+                        // stay in RX_SYNC1
+                    } else {
+                        rx_mode = RX_ASCII;
+                    }
+                    break;
+                case RX_HDR:
+                    rx_frame[rx_pos++] = b;
+                    if (rx_pos == kHdrLen) {
+                        const uint16_t plen = static_cast<uint16_t>(rx_frame[11]) |
+                                              (static_cast<uint16_t>(rx_frame[12]) << 8);
+                        if (plen > kChunkMax) {
+                            rx_mode = RX_ASCII;
+                        } else {
+                            rx_need = kHdrLen + plen + 2;
+                            rx_mode = RX_BODY;
+                        }
+                    }
+                    break;
+                case RX_BODY:
+                    rx_frame[rx_pos++] = b;
+                    if (rx_pos >= rx_need) {
+                        const size_t plen = rx_need - kHdrLen - 2;
+                        const uint16_t got_crc = static_cast<uint16_t>(rx_frame[kHdrLen + plen]) |
+                                                 (static_cast<uint16_t>(rx_frame[kHdrLen + plen + 1]) << 8);
+                        const uint16_t calc_crc = crc16_ccitt(rx_frame + 2, (kHdrLen - 2) + plen);
+                        if (got_crc == calc_crc) {
+                            handle_uart1_binary(rx_frame[2], rx_frame + kHdrLen, plen);
+                        }
+                        rx_mode = RX_ASCII;
+                    }
+                    break;
+            }
+        }
+    }
+}
+
+void poll_backup_udp(uint32_t now) {
+    if (!backup_active) return;
+    const bool up = (WiFi.status() == WL_CONNECTED);
+    if (!up) {
+        if (!backup_down_since_ms) backup_down_since_ms = now;
+        if (now - backup_down_since_ms >= 15000) {
+            // S3-CAM backup Wi-Fi failed to connect for 15 s -> notify Yahboom to fail back
+            static const char kDown[] = "BACKUP_DOWN";
+            uart_send_packet(kTypeCtrl, ++frame_seq, 0, 1, now, reinterpret_cast<const uint8_t*>(kDown),
+                             sizeof(kDown) - 1);
+            backup_active = false;
+            backup_down_since_ms = 0;
+            backup_stop_udp();
+            if (wifi_mode == "on_demand" && !ota_requested && !ota_in_progress) wifi_stop();
+        }
+        return;
+    }
+    backup_down_since_ms = 0;
+    if (!backup_udp_open) {
+        backup_uros_udp.begin(backup_agent_port);
+        backup_ctrl_udp.begin(backup_ctrl_port);
+        backup_udp_open = true;
+    }
+    // Pump incoming micro-ROS agent replies (:8888) -> Yahboom over UART1
+    uint8_t ubuf[kChunkMax];
+    for (int i = 0; i < 8; ++i) {
+        const int pkt = backup_uros_udp.parsePacket();
+        if (pkt <= 0) break;
+        const int r = backup_uros_udp.read(ubuf, min(pkt, static_cast<int>(sizeof ubuf)));
+        if (r > 0) {
+            uart_send_packet(kTypeUrosRx, ++frame_seq, 0, 1, now, ubuf, static_cast<uint16_t>(r));
+            ++b_uros_rx;
+        }
+    }
+    // Pump control UDP (:8891) while S3-CAM is active radio
+    const int cpkt = backup_ctrl_udp.parsePacket();
+    if (cpkt > 0) {
+        char cmd[128];
+        int r = backup_ctrl_udp.read(cmd, min(cpkt, static_cast<int>(sizeof cmd) - 1));
+        if (r > 0) {
+            cmd[r] = '\0';
+            while (r > 0 && (cmd[r - 1] == '\r' || cmd[r - 1] == '\n' || cmd[r - 1] == ' ')) cmd[--r] = '\0';
+            if (r > 0) {
+                if (strncasecmp(cmd, "LIDAR ", 6) == 0 || strcasecmp(cmd, "FAILBACK") == 0) {
+                    uart_send_packet(kTypeCtrl, ++frame_seq, 0, 1, now, reinterpret_cast<const uint8_t*>(cmd),
+                                     static_cast<uint16_t>(r));
+                } else {
+                    handle_command(String(cmd), Serial);
+                }
+                backup_ctrl_udp.beginPacket(backup_ctrl_udp.remoteIP(), backup_ctrl_udp.remotePort());
+                backup_ctrl_udp.printf("OK %s (backup=1 uros_tx=%u uros_rx=%u ld_tx=%u)\n", cmd,
+                                       (unsigned)b_uros_tx, (unsigned)b_uros_rx, (unsigned)b_ld_tx);
+                backup_ctrl_udp.endPacket();
+            }
+        }
+    }
+}
+
 }  // namespace
 
 void setup() {
@@ -544,7 +804,7 @@ void setup() {
     delay(150);
     load_settings();
 
-    Serial1.setRxBufferSize(4096);
+    Serial1.setRxBufferSize(16384);
     Serial1.setTxBufferSize(32768);
     Serial1.begin(kUartBaud, SERIAL_8N1, kUartRx, kUartTx);
 
@@ -567,7 +827,8 @@ void loop() {
     }
 
     poll_serial_lines(Serial, usb_buf, false);
-    poll_serial_lines(Serial1, uart_buf, true);
+    poll_uart1_mixed();
+    poll_backup_udp(now);
 
     // Failsafe in on_demand mode: if no host UART activity for 30 s after boot, bring up Wi-Fi + OTA
     if (wifi_mode == "on_demand" && !wifi_on && !host_seen && now >= kNoHostFailsafeMs && !ssid.isEmpty()) {
@@ -576,13 +837,17 @@ void loop() {
     }
 
     // Turn off on-demand OTA Wi-Fi when its timer expires
-    if (wifi_mode == "on_demand" && wifi_on && ota_requested && !ota_in_progress && ota_until_ms &&
+    if (wifi_mode == "on_demand" && wifi_on && ota_requested && !ota_in_progress && !backup_active && ota_until_ms &&
         static_cast<int32_t>(now - ota_until_ms) >= 0) {
         wifi_stop();
     }
 
     if (wifi_on) {
         const bool up = (WiFi.status() == WL_CONNECTED);
+        if (!up && !ota_in_progress && now - last_wifi_retry_ms >= 15000) {
+            last_wifi_retry_ms = now;
+            WiFi.reconnect();
+        }
         if (up && !net_started) {
             net_started = true;
             esp_wifi_set_ps(WIFI_PS_NONE);

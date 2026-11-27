@@ -3,6 +3,7 @@
 #include "uros_transport.h"
 #include "mcu_env.h"
 #include "diag.h"
+#include "cam_bridge.h"
 
 // rmw_uros_set_custom_transport lives in micro_ros_platformio's umbrella header
 // on a board and in rmw_microros on a plain colcon build; it is the same function
@@ -75,6 +76,7 @@ size_t platformio_transport_write(struct uxrCustomTransport *transport,
     (void)errcode;
 #ifdef UROS_HAVE_UDP
     if (uros_use_udp) {
+        if (camBridgeBackupActive()) return camBridgeSendUros(buf, len);
         size_t sent = 0;
         if (uros_udp.beginPacket(uros_agent_ip, uros_agent_port)) {
             sent = uros_udp.write(buf, len);
@@ -96,6 +98,19 @@ size_t platformio_transport_read(struct uxrCustomTransport *transport,
     (void)errcode;
 #ifdef UROS_HAVE_UDP
     if (uros_use_udp) {
+        if (camBridgeBackupActive()) {
+            const int64_t start = uxr_millis();
+            size_t n = 0;
+            while (true) {
+                pollCamBridge();
+                n = camBridgeRecvUros(buf, len);
+                if (n > 0 || (uxr_millis() - start) >= (int64_t)timeout) break;
+                delay(1);
+            }
+            diagCount(DIAG_RX_CALLS);
+            if (n == 0) diagCount(DIAG_RX_EMPTY); else diagCount(DIAG_RX_BYTES, (uint32_t)n);
+            return n;
+        }
         // Look for a datagram at least ONCE, then keep looking until the timeout. The
         // loop used to test the clock first, so a zero timeout never called parsePacket()
         // at all: every zero-timeout read came back empty with datagrams waiting, the

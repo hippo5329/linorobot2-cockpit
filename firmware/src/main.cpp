@@ -1829,6 +1829,7 @@ void loop() {
             EXECUTE_EVERY_N_MS(500, {
                 const bool ok = (RMW_RET_OK == rmw_uros_ping_agent(100, 1));
                 diagCount(ok ? DIAG_PING_OK : DIAG_PING_FAIL);
+                if (urosTransportIsUdp()) camBridgeNotifyAgentStatus(ok);
                 state = ok ? AGENT_AVAILABLE : WAITING_AGENT;
                 if (ok) {
                     session_lost_ms = 0;
@@ -1859,6 +1860,7 @@ void loop() {
                 EXECUTE_EVERY_N_MS(udp ? AGENT_PING_UDP_MS : 200, {
                     const bool ok = (RMW_RET_OK == rmw_uros_ping_agent(100, 1));
                     diagCount(ok ? DIAG_PING_OK : DIAG_PING_FAIL);
+                    if (udp) camBridgeNotifyAgentStatus(ok);
                     if (ok) {
                         ping_failing = false;
                         agent_ok_ms = millis();
@@ -1910,8 +1912,10 @@ void loop() {
         default:
             break;
     }
-    runWifis();
-    runOta();
+    if (!camBridgeBackupActive()) {
+        runWifis();
+        runOta();
+    }
     pollCamBridge();
     wdtFeed();
 #ifdef LINO_HOST

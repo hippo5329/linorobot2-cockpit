@@ -20,6 +20,7 @@
 #include "config.h"
 #include "syslog.h"
 #include "mcu_env.h"
+#include "cam_bridge.h"
 #include <string.h>
 
 // Forwarding a PHYSICAL LiDAR's bytes to a UDP server. The gate was
@@ -151,7 +152,18 @@ void rx_callback(void)
   // receive callback the moment a LiDAR is wired up. Keep draining the UART --
   // dropping the bytes is right, blocking the callback is not. The radio can
   // arrive after setup() now that initWifis() no longer waits for it.
-  if (!forwarding || paused || WiFi.status() != WL_CONNECTED) {
+  if (!forwarding || paused) {
+    len = 0;
+    return;
+  }
+  if (camBridgeBackupActive()) {
+    if ((len += cc) && (len > 128)) {
+      camBridgeSendLidar(buf, len);
+      len = 0;
+    }
+    return;
+  }
+  if (WiFi.status() != WL_CONNECTED) {
     len = 0;
     return;
   }
@@ -160,7 +172,6 @@ void rx_callback(void)
       udp.beginPacket(LIDAR_SERVER, LIDAR_PORT);
       udp.write(buf, len);
       udp.endPacket();
-      // syslog(LOG_INFO, "%s send %d", __FUNCTION__, len);
       len = 0;
   }
 }
