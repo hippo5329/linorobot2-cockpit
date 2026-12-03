@@ -189,17 +189,11 @@ def patch_sources(src):
             h = h.replace("std::is_same_v<Allocator, std::allocator<T>>",
                           "std::is_same<Allocator, std::allocator<T>>::value")
             if "__EXCEPTIONS" not in h:
-                h = h.replace(
-                    '      throw std::invalid_argument("Buffer implementation must not be null");',
-                    '#if __EXCEPTIONS || defined(__cpp_exceptions)\n'
-                    '      throw std::invalid_argument("Buffer implementation must not be null");\n#endif')
-                h = h.replace(
-                    "  void throw_if_not_cpu_backend() const\n  {\n    if (!cpu_impl_) {",
-                    "  void throw_if_not_cpu_backend() const\n  {\n#if __EXCEPTIONS || defined(__cpp_exceptions)\n"
-                    "    if (!cpu_impl_) {")
-                h = h.replace(
-                    '". Use to_vector() for explicit conversion to CPU.");\n    }\n  }',
-                    '". Use to_vector() for explicit conversion to CPU.");\n    }\n#endif\n  }')
+                h = re.sub(
+                    r"(?m)^([ \t]*throw\b[^;]+;)",
+                    r"#if __EXCEPTIONS || defined(__cpp_exceptions)\n\1\n#endif",
+                    h,
+                )
             if "__cpp_rtti" not in h:
                 h = h.replace(
                     "#include <typeinfo>",
