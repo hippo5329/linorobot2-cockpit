@@ -39,7 +39,7 @@ def prebuilt(tmp_path, monkeypatch):
     return d
 
 
-@pytest.mark.parametrize("distro", ["jazzy", "lyrical"])
+@pytest.mark.parametrize("distro", ["jazzy", "lyrical", "rolling"])
 def test_a_matching_image_is_packaged_like_the_other_profiles(tmp_path, prebuilt, distro):
     m = package_unoq.package(_build(tmp_path, distro), distro, dist=str(tmp_path / "dist"))
     assert m["profile"] == f"unoq-{distro}" and m["ros_distro"] == distro
@@ -61,7 +61,7 @@ def test_an_image_stamped_for_the_other_distro_is_refused(tmp_path, prebuilt):
 def test_the_release_builds_both_distros_and_publishes_only_after_them():
     wf = yaml.safe_load(open(os.path.join(ROOT, ".github", "workflows", "release.yml")))
     job = wf["jobs"]["firmware-unoq"]
-    assert sorted(job["strategy"]["matrix"]["distro"]) == ["jazzy", "lyrical"]
+    assert sorted(job["strategy"]["matrix"]["distro"]) == ["jazzy", "lyrical", "rolling"]
     steps = " ".join(str(s.get("run", "")) for s in job["steps"])
     assert "firmware/zephyr/unoq/build.sh" in steps and "MICROROS_DISTRO=${{ matrix.distro }}" in steps
     assert "scripts/package_unoq.py" in steps

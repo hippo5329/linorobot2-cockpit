@@ -32,7 +32,7 @@ _ENV_FAMILY = {
 }
 
 # Envs built outside PlatformIO (firmware/zephyr/unoq/build.sh): jazzy is the bare name.
-_ZEPHYR_ENVS = {"unoq", "unoq_lyrical"}
+_ZEPHYR_ENVS = {"unoq", "unoq_lyrical", "unoq_rolling"}
 
 # Boards whose image is not their family's default one (see pio_env_for).
 _BOARD_ENV = {"xrp": "pico2w"}
@@ -115,9 +115,11 @@ def classify_usb(vid: str, pid: str, product: str = "") -> tuple:
 def env_family(pio_env: str) -> str:
     """The silicon a PlatformIO env targets ('' when we do not know)."""
     name = (pio_env or "").strip().lower()
-    # `<env>_lyrical` is the same board against another micro-ROS build.
-    if name.endswith("_lyrical"):
-        name = name[: -len("_lyrical")]
+    # `<env>_lyrical` / `<env>_rolling` is the same board against another micro-ROS build.
+    for _sfx in ("_lyrical", "_rolling"):
+        if name.endswith(_sfx):
+            name = name[: -len(_sfx)]
+            break
     return _ENV_FAMILY.get(name, "")
 
 
@@ -389,7 +391,7 @@ def onboard_controller(dt_root: str = None) -> tuple:
 
 def image_distro() -> str:
     """The ROS 2 distro this computer's stack runs (the robot image carries one)."""
-    for d in ("lyrical", "jazzy"):
+    for d in ("lyrical", "rolling", "jazzy"):
         if os.path.exists(f"/opt/ros/{d}"):
             return d
     return os.environ.get("ROS_DISTRO", "lyrical")

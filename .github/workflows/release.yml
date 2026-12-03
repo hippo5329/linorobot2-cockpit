@@ -59,7 +59,8 @@ jobs:
         # No XRP profile: the SparkFun XRP Controller runs pico2-<distro> with
         # an XRP env block (its radio and I2C pins), like any other board.
         profile: [pico2-jazzy, pico-jazzy, esp32-jazzy, esp32s3-jazzy,
-                  pico2-lyrical, pico-lyrical, esp32-lyrical, esp32s3-lyrical]
+                  pico2-lyrical, pico-lyrical, esp32-lyrical, esp32s3-lyrical,
+                  pico2-rolling, pico-rolling, esp32-rolling, esp32s3-rolling]
     steps:
       - uses: actions/checkout@v4
       # No actions/setup-python. Ubuntu 24.04 already ships the 3.12 we pin, on
@@ -180,7 +181,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [jazzy, lyrical]
+        distro: [jazzy, lyrical, rolling]
     steps:
       - uses: actions/checkout@v4
       - run: pip install --break-system-packages --upgrade platformio pyyaml
@@ -336,6 +337,18 @@ jobs:
             distro: lyrical
             arch: arm64
             runner: ubuntu-24.04-arm
+          - name: robot-rolling
+            dockerfile: docker/Dockerfile
+            image: linorobot2-cockpit-robot
+            distro: rolling
+            arch: amd64
+            runner: ubuntu-24.04
+          - name: robot-rolling
+            dockerfile: docker/Dockerfile
+            image: linorobot2-cockpit-robot
+            distro: rolling
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - name: pio
             dockerfile: docker/Dockerfile.pio
             image: linorobot2-cockpit-pio
@@ -439,6 +452,7 @@ jobs:
         include:
           - {name: robot-jazzy, image: linorobot2-cockpit-robot, distro: jazzy}
           - {name: robot-lyrical, image: linorobot2-cockpit-robot, distro: lyrical}
+          - {name: robot-rolling, image: linorobot2-cockpit-robot, distro: rolling}
           - {name: pio, image: linorobot2-cockpit-pio, distro: ''}
     steps:
       - uses: actions/download-artifact@v4

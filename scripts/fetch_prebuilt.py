@@ -70,7 +70,9 @@ def profile_for_env(pio_env: str) -> str:
     # never uploaded.
     env = {"picow": "pico", "pico2w": "pico2",
            "picow_lyrical": "pico_lyrical",
-           "pico2w_lyrical": "pico2_lyrical"}.get(env, env)
+           "pico2w_lyrical": "pico2_lyrical",
+           "picow_rolling": "pico_rolling",
+           "pico2w_rolling": "pico2_rolling"}.get(env, env)
     if "_" in env:
         board, distro = env.split("_", 1)
         return f"{board}-{distro}"

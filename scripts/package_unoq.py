@@ -27,7 +27,7 @@ sys.path.insert(0, HERE)
 import build_prebuilt as bp  # noqa: E402
 
 ENV_OFFSET = "0x081FE000"   # the last 8 KB page of the 2 MB flash (fw/app.overlay lino_env_partition)
-DISTROS = ("jazzy", "lyrical")
+DISTROS = ("jazzy", "lyrical", "rolling")
 
 
 def package(build_dir, distro, dist=None):

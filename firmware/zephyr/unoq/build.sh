@@ -23,8 +23,8 @@ WORK=$(mkdir -p "${1:-$PWD/zephyr-work}" && cd "${1:-$PWD/zephyr-work}" && pwd)
 IMAGE=zephyrprojectrtos/ci:v0.29.4
 ZEPHYR_REV=v4.4.2                 # first releases with boards/arduino/uno_q
 MODULE_REV=87dbe3a                # micro_ros_zephyr_module, jazzy branch (tested upstream on Zephyr 4.0/4.1 only)
-DISTRO=${MICROROS_DISTRO:-jazzy}  # jazzy | lyrical: must match the agent's image (fixed at link time)
-case $DISTRO in jazzy|lyrical) ;; *) echo "MICROROS_DISTRO must be jazzy or lyrical" >&2; exit 2;; esac
+DISTRO=${MICROROS_DISTRO:-jazzy}  # jazzy | lyrical | rolling: must match the agent's image (fixed at link time)
+case $DISTRO in jazzy|lyrical|rolling) ;; *) echo "MICROROS_DISTRO must be jazzy, lyrical, or rolling" >&2; exit 2;; esac
 
 APP=${2:-fw}
 [ -d "$HERE/$APP" ] || { echo "no app '$APP' in $HERE" >&2; exit 2; }
@@ -66,9 +66,9 @@ if [ "$(cat "$LIBUROS/.lino_built" 2>/dev/null)" != "$DISTRO" ]; then
 fi
 rm -f "$LIBUROS/.lino_built"
 PREP=""
-if [ "$DISTRO" = lyrical ]; then
+if [ "$DISTRO" = lyrical ] || [ "$DISTRO" = rolling ]; then
   cp "$HERE/microros_lyrical.py" "$WORK/microros_lyrical.py"
-  PREP="python3 /work/microros_lyrical.py /work/micro_ros_zephyr_module/modules/libmicroros /work/microros_lyrical.py"
+  PREP="python3 /work/microros_lyrical.py --distro $DISTRO /work/micro_ros_zephyr_module/modules/libmicroros /work/microros_lyrical.py"
 fi
 # ^ include/ too: libmicroros.mk does `cp -R install/include include`, which copies INTO an
 #   existing include/ (as include/include) and leaves the previous build's headers in force.

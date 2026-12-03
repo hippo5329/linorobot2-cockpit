@@ -131,7 +131,7 @@ def env_offset(board: str) -> int:
     `board` is the PlatformIO env name, so the *_lyrical variants resolve to the
     same address as the board they are built for.
     """
-    name = (board or "").replace("_lyrical", "")
+    name = (board or "").replace("_lyrical", "").replace("_rolling", "")
     return RP2_ENV_OFFSETS.get(name, ENV_OFFSET)
 
 

@@ -599,7 +599,7 @@ def launch_setup(context, *args, **kwargs):
                          "stamped_cmd_vel": (
                              context.launch_configurations.get(
                                  "distro", os.environ.get("ROS_DISTRO", "lyrical")
-                             ).strip().lower() == "lyrical")}],
+                             ).strip().lower() in ("lyrical", "rolling"))}],
         ),
         # 3. Micro-ROS Agent (Serial or UDP)
         # ExecuteProcess, not Node, on purpose: launch_ros always appends "--ros-args"

@@ -115,7 +115,7 @@ def test_lyricals_shim_turns_to_the_goal_heading_itself():
     full circle, "Failed to make progress", and an aborted leg home (2026-10-11). The
     shim's rotate_to_goal_heading takes the turn before the path check runs."""
     src = open(os.path.join(ROOT, "launchers", "nav2.launch.py")).read()
-    lyr = src[src.index('if distro == "lyrical":'):]
+    lyr = src[src.index('if distro in ("lyrical", "rolling"):'):]
     lyr = lyr[:lyr.index("# 3. bt_navigator")]
     assert 'follow_path["rotate_to_goal_heading"] = True' in lyr
     # set after the nesting, so no later step can put the config's false back

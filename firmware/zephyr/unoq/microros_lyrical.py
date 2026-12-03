@@ -25,8 +25,9 @@ import sys
 
 IGNORE = ["test_tracetools", "rcl_logging_spdlog", "rcl_logging_implementation",
           "rcl_yaml_param_parser", "rclc_examples", "lttngpy", "rmw_security_common",
-          "rosidl_buffer_py", "test_rmw_implementation", "rosidl_buffer_backend_registry"]
-BRANCH = {"rclc": "rolling"}           # repo dir -> branch where it is not `lyrical`
+          "rosidl_buffer_py", "test_rmw_implementation", "rosidl_buffer_backend_registry",
+          "tracetools_launch_examples"]
+BRANCH = {"rclc": "rolling"}           # repo dir -> branch where it is not `<distro>`
 MARK = "# lino: lyrical sources"
 
 
@@ -43,7 +44,7 @@ def _rw(path, fn):
     return False
 
 
-def patch_makefile(libmicroros, me=None):
+def patch_makefile(libmicroros, me=None, distro="lyrical"):
     """`me`: this script's path as the makefile will see it (the build container's)."""
     mk = os.path.join(libmicroros, "libmicroros.mk")
     me = me or os.path.abspath(__file__)
@@ -54,7 +55,7 @@ def patch_makefile(libmicroros, me=None):
 
         def branch(m):
             d = m.group(2)
-            return f"git clone -b {BRANCH.get(d, 'lyrical')} {m.group(1)} src/{d};"
+            return f"git clone -b {BRANCH.get(d, distro)} {m.group(1)} src/{d};"
         s = re.sub(r"git clone -b jazzy (\S+) src/(\S+);", branch, s)
         # After the source clone's last `touch`, before colcon: ignore list and patches.
         dev = "touch src/ament_cmake_ros/rmw_test_fixture/COLCON_IGNORE;"
@@ -199,6 +200,19 @@ def patch_sources(src):
                 h = h.replace(
                     '". Use to_vector() for explicit conversion to CPU.");\n    }\n  }',
                     '". Use to_vector() for explicit conversion to CPU.");\n    }\n#endif\n  }')
+            if "__cpp_rtti" not in h:
+                h = h.replace(
+                    "#include <typeinfo>",
+                    "#if defined(__cpp_rtti) || defined(__GXX_RTTI) || defined(_CPPRTTI)\n"
+                    "#include <typeinfo>\n#endif", 1)
+                h = h.replace(
+                    "    if (std::strcmp(typeid(*impl).name(), typeid(CpuBufferImpl<T, A>).name()) == 0) {\n"
+                    "      return static_cast<CpuBufferImpl<T, A> *>(impl);\n"
+                    "    }",
+                    "#if defined(__cpp_rtti) || defined(__GXX_RTTI) || defined(_CPPRTTI)\n"
+                    "    if (std::strcmp(typeid(*impl).name(), typeid(CpuBufferImpl<T, A>).name()) == 0) {\n"
+                    "      return static_cast<CpuBufferImpl<T, A> *>(impl);\n"
+                    "    }\n#endif", 1)
             return h
         if _rw(os.path.join(src, b, "rosidl_buffer", "include", "rosidl_buffer", "buffer.hpp"), hpp):
             changed.append(f"{b} rosidl_buffer buffer.hpp")
@@ -255,14 +269,19 @@ def say(msg):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--patch-dev":
-        for c in patch_dev(sys.argv[2]):
-            say(f"lyrical dev: {c}")
-    elif len(sys.argv) == 3 and sys.argv[1] == "--patch-sources":
-        for c in patch_sources(sys.argv[2]):
-            say(f"lyrical: {c}")
-    elif len(sys.argv) in (2, 3):
-        done = patch_makefile(*sys.argv[1:3])
-        say("lyrical: libmicroros.mk " + ("patched" if done else "already patched"))
+    args = sys.argv[1:]
+    distro = "lyrical"
+    if len(args) >= 2 and args[0] == "--distro":
+        distro = args[1]
+        args = args[2:]
+    if len(args) == 2 and args[0] == "--patch-dev":
+        for c in patch_dev(args[1]):
+            say(f"{distro} dev: {c}")
+    elif len(args) == 2 and args[0] == "--patch-sources":
+        for c in patch_sources(args[1]):
+            say(f"{distro}: {c}")
+    elif len(args) in (1, 2):
+        done = patch_makefile(*args[:2], distro=distro)
+        say(f"{distro}: libmicroros.mk " + ("patched" if done else "already patched"))
     else:
         sys.exit(__doc__)

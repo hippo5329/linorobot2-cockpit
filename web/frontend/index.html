@@ -88,11 +88,12 @@
     <div class="workflow-settings-stack">
       <div id="hdr-settings-rows" class="hdr-settings-rows" hidden>
       <div class="hdr-wf-row">
-        <div class="hdr-field hdr-wf-field" title="Target ROS 2 Distribution (Lyrical or Jazzy)">
+        <div class="hdr-field hdr-wf-field" title="Target ROS 2 Distribution (Lyrical, Jazzy, or Rolling)">
           <label for="hdr-distro-select">🌐 ROS 2:</label>
           <select id="hdr-distro-select" class="hdr-select distro-select" title="Switch ROS 2 Distribution">
             <option value="lyrical" selected>Lyrical (Resolute 26.04)</option>
             <option value="jazzy">Jazzy (Noble 24.04)</option>
+            <option value="rolling">Rolling (Development)</option>
           </select>
         </div>
         <div class="hdr-field hdr-wf-field" title="Build &amp; Execution Mode (Auto, Native Host, Docker, Podman)">
@@ -3085,6 +3086,7 @@ const int16_t ADC_LUT[4096] = { /* table */ };</code></pre>
           <select id="cfg-ros-distro">
             <option value="lyrical">Lyrical (Ubuntu 26.04 LTS)</option>
             <option value="jazzy">Jazzy (Ubuntu 24.04 LTS)</option>
+            <option value="rolling">Rolling (Development)</option>
           </select>
         </label>
       </div>

@@ -493,7 +493,7 @@ def _flash_target(name: str, distro: Optional[str] = None):
     micro-ROS is fixed at link time, so `pico2` (or `unoq`) alone is the jazzy image -- on a
     lyrical stack the board enumerated and never held a session. The same rule as Flash on
     Hardware Tests (/api/hardware/test) and the pipeline."""
-    distro = distro if distro in ("jazzy", "lyrical") else mcu_identity.image_distro()
+    distro = distro if distro in ("jazzy", "lyrical", "rolling") else mcu_identity.image_distro()
     env = mcu_identity.pio_env_for(name, "pico2")
     try:
         return mcu_identity.env_for_distro(env, distro), distro
@@ -609,6 +609,8 @@ def trigger_one_click_workflow(controller: Optional[str] = None, explore_sec: in
     if not d_str:
         if os.path.exists("/opt/ros/lyrical"):
             d_str = "lyrical"
+        elif os.path.exists("/opt/ros/rolling"):
+            d_str = "rolling"
         elif os.path.exists("/opt/ros/jazzy"):
             d_str = "jazzy"
         else:
@@ -714,6 +716,8 @@ def stream_one_click_workflow(
     if not d_str:
         if os.path.exists("/opt/ros/lyrical"):
             d_str = "lyrical"
+        elif os.path.exists("/opt/ros/rolling"):
+            d_str = "rolling"
         elif os.path.exists("/opt/ros/jazzy"):
             d_str = "jazzy"
         else:

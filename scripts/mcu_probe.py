@@ -123,6 +123,8 @@ def distro_for_env(env: str) -> str:
     name therefore already carries the answer, and reading it here means the
     probe needs no extra plumbing from its callers to ask the question.
     """
+    if env.endswith("_rolling"):
+        return "rolling"
     return "lyrical" if env.endswith("_lyrical") else "jazzy"
 
 

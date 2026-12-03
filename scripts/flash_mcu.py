@@ -1606,7 +1606,7 @@ def rp2_env_offset(env: str) -> Optional[int]:
     sys.path.insert(0, os.path.join(REPO_ROOT, "scripts"))
     try:
         import mcu_env as _mcu_env
-        name = (env or "").replace("_lyrical", "")
+        name = (env or "").replace("_lyrical", "").replace("_rolling", "")
         return _mcu_env.RP2_ENV_OFFSETS.get(name)
     except Exception as exc:
         log(f"could not resolve the RP2 env offset: {exc}")

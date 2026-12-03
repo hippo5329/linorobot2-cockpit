@@ -590,7 +590,7 @@ def esp32_flash_plan(build_dir: str, chip: str = "esp32") -> List[Tuple[str, str
 # A release profile is `<board>-<distro>` (build_prebuilt.py, package_unoq.py). Anything
 # longer -- unoq-jazzy-bno, pico2-jazzy-diag, a `.rel` copy -- is a variant someone built
 # for a purpose of their own, and is never the image a plain Flash picks.
-PREBUILT_DISTROS = ("jazzy", "lyrical")
+PREBUILT_DISTROS = ("jazzy", "lyrical", "rolling")
 _PLAIN_PROFILE_RE = re.compile(r"^[a-z0-9]+-(%s)$" % "|".join(PREBUILT_DISTROS))
 
 

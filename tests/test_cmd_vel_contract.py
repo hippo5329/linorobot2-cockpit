@@ -52,7 +52,7 @@ def test_release_yml_check_is_not_the_only_one():
 
 def test_every_profile_declares_a_distro_the_check_understands():
     for profile, (_mcu, _env, distro, _desc) in build_prebuilt.PROFILES.items():
-        assert distro in UNSTAMPED or distro == "lyrical", (
+        assert distro in UNSTAMPED or distro in ("lyrical", "rolling"), (
             f"{profile}: distro {distro!r} is not classified by the /cmd_vel check")
 
 

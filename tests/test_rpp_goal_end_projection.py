@@ -148,7 +148,7 @@ def test_lyrical_carries_the_projection_and_rejects_a_one_pose_plan():
     controller server's path handler, default off, and its getLookAheadPoint would then
     step before the only pose. The launcher turns it on there."""
     src = open(os.path.join(ROOT, "launchers", "nav2.launch.py"), encoding="utf-8").read()
-    lyr = src[src.index('if distro == "lyrical":'):]
+    lyr = src[src.index('if distro in ("lyrical", "rolling"):'):]
     lyr = lyr[:lyr.index("# 3. bt_navigator")]
     for key in ("use_fixed_curvature_lookahead", "curvature_lookahead_dist",
                 "interpolate_curvature_after_goal"):

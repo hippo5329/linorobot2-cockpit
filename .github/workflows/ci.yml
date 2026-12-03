@@ -253,7 +253,8 @@ jobs:
         # wanted AND an AP list exists. The non-W envs stay in the matrix so
         # they keep compiling, but nothing is built from them.
         env: [esp32, esp32s3, pico, pico2, picow, pico2w,
-              esp32_lyrical, esp32s3_lyrical, picow_lyrical, pico2w_lyrical]
+              esp32_lyrical, esp32s3_lyrical, picow_lyrical, pico2w_lyrical,
+              esp32_rolling, esp32s3_rolling, picow_rolling, pico2w_rolling]
         design: [default]
         # The SparkFun XRP Controller runs the Pico 2 W image; its own reference
         # (motors GP32-35, IMU GP38/39, VIN GP46) is compiled into that image as
@@ -391,7 +392,7 @@ jobs:
           # The XRP design job: the Pico 2 W image, from the XRP's reference.
           if [ "${{ matrix.design }}" = xrp ]; then cfg=config/reference/xrp_config.yaml; fi
           if [ "${{ matrix.design }}" = makerspet_mini ]; then cfg=config/reference/makerspet_mini_config.yaml; fi
-          distro=jazzy; case "${{ matrix.env }}" in *_lyrical) distro=lyrical ;; esac
+          distro=jazzy; case "${{ matrix.env }}" in *_lyrical) distro=lyrical ;; *_rolling) distro=rolling ;; esac
           python3 scripts/gen_firmware_header.py --params "$cfg" --distro "$distro" --no-embed-secrets
       - name: Build (never `pio run -t upload`)
         run: pio run -d firmware -e ${{ matrix.env }}
@@ -497,6 +498,7 @@ jobs:
           ros2 launch --print-description linorobot2_cockpit slam.launch.py
           ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=jazzy
           ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=lyrical
+          ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=rolling
           python3 scripts/test_nav2_goal.py --help
       - name: Nav2 parameter adaptation
         shell: bash

@@ -96,7 +96,7 @@ BOARDS = {
 # so `pico2` and `pico2-lyrical` sat side by side in a release and only one of
 # them said what it was. Every profile now carries its distro.
 DEFAULT_DISTRO = "jazzy"
-DISTROS = ("jazzy", "lyrical")
+DISTROS = ("jazzy", "lyrical", "rolling")
 
 
 def _profiles():

@@ -641,8 +641,8 @@ def launch_setup(context, *args, **kwargs):
     elif stamped_cmd_vel_arg in ("false", "0", "no"):
         stamped_cmd_vel = False
     else:
-        # Follow Nav2 distro defaults: Stamped (TwistStamped) on Lyrical, Unstamped (Twist) on Jazzy
-        if distro == "lyrical":
+        # Follow Nav2 distro defaults: Stamped (TwistStamped) on Lyrical/Rolling, Unstamped (Twist) on Jazzy
+        if distro in ("lyrical", "rolling"):
             stamped_cmd_vel = True
         else:
             kine_stamped = params.get("kinematics", {}).get("stamped_cmd_vel", "auto")
@@ -670,8 +670,8 @@ def launch_setup(context, *args, **kwargs):
     mapping_cap = mapping_limits.cap_mapping_turn_rate(nav2_data, params, map_file)
     uses_mppi = mecanum_controller(nav2_data, params)
 
-    # Cross-distro adaptation: Lyrical (Nav2 >= 1.5.1 / Kilted) vs Jazzy
-    if distro == "lyrical":
+    # Cross-distro adaptation: Lyrical/Rolling (Nav2 >= 1.5.1 / Kilted) vs Jazzy
+    if distro in ("lyrical", "rolling"):
         # 1. bt_navigator uses error_code_name_prefixes instead of error_code_names
         bt_params = nav2_data.setdefault("bt_navigator", {}).setdefault("ros__parameters", {})
         if "error_code_names" in bt_params:
@@ -1149,7 +1149,7 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "distro",
             default_value=os.environ.get("ROS_DISTRO", "lyrical"),
-            description="ROS 2 distribution (jazzy, lyrical)",
+            description="ROS 2 distribution (jazzy, lyrical, rolling)",
         ),
         DeclareLaunchArgument(
             "use_sim_time",
