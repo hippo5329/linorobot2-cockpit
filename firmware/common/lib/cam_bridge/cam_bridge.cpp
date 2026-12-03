@@ -267,16 +267,17 @@ void initCamBridge(void) {
         active = false;
         return;
     }
-    agent_ip = envIP("agent_ip", IPAddress(10, 7, 0, 31));
+    agent_ip = envIP("agent_ip", IPAddress(192, 168, 1, 100));
     agent_port = envU16("agent_port", 8888);
     lidar_port = envU16("lidar_port", 8889);
     dest_ip = envIP("cam_ip", envIP("lidar_ip", agent_ip));
     dest_port = envU16("cam_port", 8890);
     ctrl_port = envU16("cam_ctrl_port", 8891);
+    const uint32_t baud = envU32("cam_baud", kCamBaud);
 
     cam_uart.setRxBufferSize(16384);
     cam_uart.setTxBufferSize(16384);
-    cam_uart.begin(kCamBaud, SERIAL_8N1, rx, tx);
+    cam_uart.begin(baud, SERIAL_8N1, rx, tx);
     cam_uart.setRxFIFOFull(32);
     active = true;
     paused = false;
@@ -293,7 +294,7 @@ void initCamBridge(void) {
         lidar_power_state = 1;
     }
     Serial.printf("[cam_bridge] UART2 rx=%d tx=%d baud=%lu -> cam %s:%u (ctrl udp:%u ld_pwr=%d failover=1)\n",
-                  rx, tx, (unsigned long)kCamBaud, dest_ip.toString().c_str(), (unsigned)dest_port,
+                  rx, tx, (unsigned long)baud, dest_ip.toString().c_str(), (unsigned)dest_port,
                   (unsigned)ctrl_port, lidar_power_pin);
 }
 

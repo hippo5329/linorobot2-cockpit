@@ -828,6 +828,8 @@ def hardware_env(params: dict) -> dict:
             env["cam_port"] = int(cam_uart["udp_port"])
         if cam_uart.get("ctrl_port") is not None:
             env["cam_ctrl_port"] = int(cam_uart["ctrl_port"])
+        if cam_uart.get("lidar_power_pin") is not None:
+            env["lidar_power_pin"] = int(cam_uart["lidar_power_pin"])
 
     i2c = pins.get("i2c", {}) or {}
     if "sda" in i2c and "scl" in i2c:

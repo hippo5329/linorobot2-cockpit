@@ -29,9 +29,10 @@ def test_cmd_vel_is_best_effort_keep_last_one():
 def test_a_zero_timeout_udp_read_still_reads():
     src = open(os.path.join(ROOT, "firmware", "common", "lib", "uros_transport", "uros_transport.cpp")).read()
     udp = src[src.index("if (uros_use_udp) {", src.index("platformio_transport_read")):]
-    udp = udp[:udp.index("return n;")]
+    udp = udp[:udp.index("#endif")]
     # the socket is asked before the clock is checked
-    assert udp.index("parsePacket()") < udp.index(">= (int64_t)timeout")
+    primary = udp[udp.index("while (uros_udp."):]
+    assert primary.index("parsePacket()") < primary.index(">= (int64_t)timeout")
     assert "while ((uxr_millis() - start) < (int64_t)timeout && uros_udp.parsePacket() == 0)" not in src
 
 

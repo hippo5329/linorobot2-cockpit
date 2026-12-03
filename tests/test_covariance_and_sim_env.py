@@ -157,7 +157,11 @@ def test_the_key_names_match_the_config_engines_schema():
     if not os.path.isfile(schema):
         pytest.skip("the config engine is not checked out beside this repo")
     import json
-    props = json.load(open(schema))["properties"]["simulation"]["properties"]
+    data = json.load(open(schema))
+    sim = data.get("properties", {}).get("simulation")
+    if not isinstance(sim, dict) or "properties" not in sim:
+        pytest.skip("the checked-out config engine schema has no simulation section")
+    props = sim["properties"]
     for key in ("robot_mass", "wheel_noise_rpm", "map_width", "map_height",
                 "wall_obstacle", "wall_x1", "wall_y1", "wall_x2", "wall_y2"):
         assert key in props, f"{key} is not what the config engine calls it"

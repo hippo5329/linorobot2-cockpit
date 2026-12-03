@@ -59,6 +59,10 @@ def test_every_translation_unit_that_prints_reaches_the_wrapper():
         if (os.path.join("zephyr", "unoq", "fw", "shim") in dirpath
                 or os.path.join("zephyr", "unoq", "fw", "src") in dirpath):
             continue
+        # firmware/s3cam/ is a standalone companion camera PlatformIO project with
+        # its own serial console and no mcu_env / lino_console wrapper.
+        if os.path.join("s3cam", "src") in dirpath:
+            continue
         for f in files:
             if not f.endswith((".cpp", ".h", ".ino")):
                 continue
