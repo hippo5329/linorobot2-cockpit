@@ -660,6 +660,7 @@ def launch_setup(context, *args, **kwargs):
         "velocity_smoother",
         "collision_monitor",
         "docking_server",
+        "following_server",
     ]:
         srv_params = nav2_data.setdefault(server_name, {}).setdefault("ros__parameters", {})
         srv_params["enable_stamped_cmd_vel"] = stamped_cmd_vel

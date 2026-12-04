@@ -63,4 +63,36 @@ if grep -rnE 'cv_bridge/cv_bridge\.h>|image_geometry/pinhole_camera_model\.h>|me
   echo "[astra_camera] the lines above were not fixed" >&2; exit 1
 fi
 grep -q '#include <cstdint>' "$pkg/include/astra_camera/constants.h"
-echo "[astra_camera] Jazzy/Lyrical fixes applied to $(echo $files | wc -w) files"
+# Rolling (GCC 15 + image_transport/camera_info_manager 6.x):
+# - ob_timer_filter.cpp uses std::accumulate without <numeric>
+# - image_transport and CameraInfoManager take rclcpp::Node& (not Node*) and rclcpp::QoS (not rmw_qos_profile_t)
+if [ "${ROS_DISTRO:-jazzy}" = rolling ]; then
+  grep -q '#include <numeric>' "$pkg/src/ob_timer_filter.cpp" \
+    || sed -i '1i #include <numeric>' "$pkg/src/ob_timer_filter.cpp"
+  xyz="$pkg/src/point_cloud_proc/point_cloud_xyz.cpp"
+  sed -i -E \
+    -e 's#image_transport::create_camera_subscription\(\s*node_#image_transport::create_camera_subscription(*node_#' \
+    -e 's#"raw", custom_qos\);#"raw", rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(custom_qos), custom_qos));#' \
+    "$xyz"
+  sed -i -E \
+    -e 's#image_transport::TransportHints ([a-z_]+)\(node_,#image_transport::TransportHints \1(*node_,#g' \
+    -e 's#(sub_(depth|rgb)_\.subscribe\()node_, ("[^"]+", [a-z_]+\.getTransport\(\), )([a-z_]+_qos_profile_)\);#\1*node_, \3rclcpp::QoS(rclcpp::QoSInitialization::from_rmw(\4), \4));#g' \
+    "$xyzrgb"
+  sed -i -E \
+    -e 's#CameraInfoManager\(\s*node_,#CameraInfoManager(node_->get_node_base_interface(), node_->get_node_services_interface(), node_->get_node_logging_interface(),#g' \
+    -e 's#CameraInfoManager>\(\s*node_,#CameraInfoManager>(node_->get_node_base_interface(), node_->get_node_services_interface(), node_->get_node_logging_interface(),#g' \
+    "$pkg/src/ob_camera_node.cpp" "$pkg/src/uvc_camera_driver.cpp"
+  # Multi-line make_unique<CameraInfoManager>(\n  node_, ...) and tf2_ros::*TransformBroadcaster(node_)
+  python3 - "$pkg/src/ob_camera_node.cpp" "$pkg/src/uvc_camera_driver.cpp" "$xyz" <<'PY'
+import re, sys
+cim_args = 'node_->get_node_base_interface(), node_->get_node_services_interface(), node_->get_node_logging_interface(),'
+for p in sys.argv[1:]:
+    s = open(p).read()
+    s = re.sub(r'(CameraInfoManager>\(\s*)node_,', r'\1' + cim_args, s)
+    s = re.sub(r'(create_camera_subscription\(\s*)node_,', r'\1*node_,', s)
+    s = re.sub(r'(TransformBroadcaster>\(\s*)node_(\s*\))', r'\1*node_\2', s)
+    s = re.sub(r'(TransformBroadcaster\(\s*)node_(\s*\))', r'\1*node_\2', s)
+    open(p, 'w').write(s)
+PY
+fi
+echo "[astra_camera] Jazzy/Lyrical/Rolling fixes applied to $(echo $files | wc -w) files"

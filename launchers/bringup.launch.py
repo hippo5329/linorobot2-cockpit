@@ -572,6 +572,30 @@ def launch_setup(context, *args, **kwargs):
             parameters=[ekf_params_path],
             remappings=[("odometry/filtered", "odom")],
         ),
+        # 2a. In ROS 2 Rolling, robot_localization's ekf_node became a LifecycleNode
+        # that stays Unconfigured until transitioned. Configure and activate it
+        # automatically on Rolling (no-op on Jazzy/Lyrical).
+        ExecuteProcess(
+            condition=IfCondition(
+                "true" if context.launch_configurations.get(
+                    "distro", os.environ.get("ROS_DISTRO", "")
+                ).strip().lower() == "rolling" else "false"
+            ),
+            cmd=[
+                "bash", "-c",
+                (
+                    f"EKF_NODE=/{ns}/ekf_filter_node; " if ns else "EKF_NODE=/ekf_filter_node; "
+                ) + (
+                    "for i in $(seq 1 30); do "
+                    "ros2 lifecycle get \"$EKF_NODE\" >/dev/null 2>&1 && break; "
+                    "sleep 0.5; "
+                    "done; "
+                    "ros2 lifecycle set \"$EKF_NODE\" configure && "
+                    "ros2 lifecycle set \"$EKF_NODE\" activate"
+                ),
+            ],
+            output="screen",
+        ),
         # 2b. The base itself, simulated on this computer.
         #
         # `sim_base` replaces the microcontroller entirely: no agent, no serial
