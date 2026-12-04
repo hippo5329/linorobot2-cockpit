@@ -1,5 +1,7 @@
 # Linorobot2 Cockpit — Python Requirements
 PyYAML>=6.0
 fastapi>=0.100.0
+# opentelemetry-api 1.46.0 made _logs.get_logger() args keyword-only, breaking fastapi 0.165.1.
+opentelemetry-api<1.46
 uvicorn>=0.20.0
 pyserial>=3.5

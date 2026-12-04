@@ -110,7 +110,9 @@ jobs:
       # python3-serial into the SYSTEM interpreter, which setup-python's
       # tool-cache Python cannot see. That mismatch is what sent the first
       # run of this job into the dependency loop.
-      - run: pip install --break-system-packages pyyaml pytest numpy fastapi uvicorn pyserial
+      # opentelemetry-api 1.46.0 made _logs.get_logger() parameters keyword-only,
+      # breaking fastapi 0.165.1's ASGI telemetry middleware on every request.
+      - run: pip install --break-system-packages pyyaml pytest numpy fastapi "opentelemetry-api<1.46" uvicorn pyserial
       # The web UI is a different code path from the pipeline, and it is the
       # one users touch. Every defect the 2026-09-19 UI pass found was
       # server-side -- the header generator, the prebuilt cache swap, the flash

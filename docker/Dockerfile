@@ -359,8 +359,9 @@ RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
 # copies instead of replacing them keeps the layer buildable on every distro.
 # websockets is uvicorn[standard]'s too; named here because scripts/battery_sag.py reads /battery
 # through rosbridge with it (a 20 MB process instead of a 165 MB rclpy node on the UNO Q).
+# opentelemetry-api 1.46.0 made _logs.get_logger() args keyword-only, breaking fastapi 0.165.1.
 RUN pip install --no-cache-dir --ignore-installed \
-        "fastapi>=0.110" "uvicorn[standard]>=0.27" "esptool>=4.7" "websockets>=12"
+        "fastapi>=0.110" "opentelemetry-api<1.46" "uvicorn[standard]>=0.27" "esptool>=4.7" "websockets>=12"
 # libusb is the runtime half of picotool: RP2040/RP2350 flashing speaks raw USB
 # to the bootloader, not a serial protocol, so there is no tty involved at all.
 RUN apt-get update && apt-get install -y --no-install-recommends libusb-1.0-0 \
