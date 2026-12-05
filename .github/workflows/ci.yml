@@ -477,11 +477,9 @@ jobs:
         run: |
           DISTRO="${{ matrix.distro }}"
           PKGS="python3-colcon-common-extensions python3-yaml \
+            ros-${DISTRO}-nav2-bringup ros-${DISTRO}-slam-toolbox \
             ros-${DISTRO}-robot-localization ros-${DISTRO}-imu-tools \
             ros-${DISTRO}-robot-state-publisher ros-${DISTRO}-rosbridge-server"
-          if [ "$DISTRO" = "jazzy" ]; then
-            PKGS="$PKGS ros-jazzy-nav2-bringup ros-jazzy-slam-toolbox"
-          fi
           apt-get update -qq && apt-get install -y --no-install-recommends $PKGS
       - name: colcon build
         shell: bash
@@ -504,32 +502,56 @@ jobs:
           # exit 2, with the description of the PREVIOUS launch file already printed
           # so the step looks like it got further than it did.
           ros2 launch --print-description linorobot2_cockpit bringup.launch.py distro:=${{ matrix.distro }} sim_base:=true
-          if [ "${{ matrix.distro }}" = "jazzy" ]; then
-            ros2 launch --print-description linorobot2_cockpit slam.launch.py
-            ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=jazzy
-            ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=lyrical
-            ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=rolling
-          fi
+          ros2 launch --print-description linorobot2_cockpit slam.launch.py
+          ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=${{ matrix.distro }}
           python3 scripts/test_nav2_goal.py --help
-      - name: Sim base bringup smoke test (/odom, /imu/data, /scan)
+      - name: Sim base + SLAM + Nav2 smoke test
         shell: bash
         run: |
           source /opt/ros/${{ matrix.distro }}/setup.bash && source "$RUNNER_TEMP/ws/install/setup.bash"
           export COCKPIT_CONFIG_DIR="$RUNNER_TEMP/cfg"
           export ROS_DOMAIN_ID=99
           export ROS_LOCALHOST_ONLY=1
+          PIDS=()
+          cleanup() {
+            for p in "${PIDS[@]}"; do kill -TERM "$p" 2>/dev/null || true; done
+            sleep 1
+            for p in "${PIDS[@]}"; do kill -KILL "$p" 2>/dev/null || true; done
+          }
+          trap cleanup EXIT
+
           ros2 launch linorobot2_cockpit bringup.launch.py \
             distro:=${{ matrix.distro }} sim_base:=true > "$RUNNER_TEMP/bringup.log" 2>&1 &
-          LPID=$!
-          trap 'kill -TERM $LPID 2>/dev/null; sleep 1; kill -KILL $LPID 2>/dev/null || true' EXIT
+          PIDS+=($!)
           for topic in /odom /imu/data /scan; do
             if ! timeout 45 ros2 topic echo --once "$topic" >/dev/null; then
-              echo "::error::Sim smoke test failed on ${{ matrix.distro }}: no message on $topic within 45s"
+              echo "::error::Sim bringup failed on ${{ matrix.distro }}: no message on $topic within 45s"
               tail -n 120 "$RUNNER_TEMP/bringup.log"
               exit 1
             fi
             echo "OK: $topic published on ${{ matrix.distro }}"
           done
+
+          ros2 launch linorobot2_cockpit slam.launch.py > "$RUNNER_TEMP/slam.log" 2>&1 &
+          PIDS+=($!)
+          if ! timeout 45 ros2 topic echo --once /map >/dev/null; then
+            echo "::error::SLAM failed on ${{ matrix.distro }}: no /map within 45s"
+            tail -n 120 "$RUNNER_TEMP/slam.log"
+            exit 1
+          fi
+          echo "OK: /map published on ${{ matrix.distro }}"
+
+          ros2 launch linorobot2_cockpit nav2.launch.py \
+            distro:=${{ matrix.distro }} > "$RUNNER_TEMP/nav2.log" 2>&1 &
+          PIDS+=($!)
+          if ! python3 -u scripts/test_nav2_goal.py --require-goal --timeout 120; then
+            echo "::error::Nav2 sim goal failed on ${{ matrix.distro }}"
+            echo "=== bringup.log (tail) ==="; tail -n 60 "$RUNNER_TEMP/bringup.log"
+            echo "=== slam.log (tail) ==="; tail -n 60 "$RUNNER_TEMP/slam.log"
+            echo "=== nav2.log (tail) ==="; tail -n 80 "$RUNNER_TEMP/nav2.log"
+            exit 1
+          fi
+          echo "SIM_SLAM_NAV2_OK distro=${{ matrix.distro }}"
       - name: Nav2 parameter adaptation
         if: matrix.distro == 'jazzy'
         shell: bash
