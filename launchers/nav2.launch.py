@@ -524,10 +524,15 @@ def mecanum_controller(nav2_data, params, bringup_share=None) -> bool:
 
       motion model   omni, in the installed release's spelling (jazzy "Omni";
                      lyrical "omni" plus the `omni.plugin` it loads by name)
-      vx/vy/wz max   the template's cruise speed (desired_linear_vel) and the
-                     velocity smoother's angular ceiling -- the smoother clips
-                     anything above them anyway, and MPPI samples around its
-                     limits, so a limit the robot cannot reach wastes samples
+      vx/vy/wz max   the template's cruise speed (desired_linear_vel) for vx_max,
+                     vx_min = 0.0 (no MPPI reverse), vy_max capped at 0.08 m/s,
+                     PreferForwardCritic.cost_weight = 50.0 (keep the forward-
+                     facing camera pointed along the travel direction to see
+                     obstacles lower than the LiDAR; Nav2 BackUp recovery still
+                     handles trapped spots), and the velocity smoother's angular
+                     ceiling -- the smoother clips anything above them anyway,
+                     and MPPI samples around its limits, so a limit the robot
+                     cannot reach wastes samples
       ax/ay/az max   the velocity smoother's accelerations
       transform_tolerance  0.3, the template's, where the release reads it
       goal checker   the template's SimpleGoalChecker becomes StoppedGoalChecker
@@ -563,11 +568,19 @@ def mecanum_controller(nav2_data, params, bringup_share=None) -> bool:
     vmax = list(vs.get("max_velocity") or [0.5, 0.5, 1.9])
     amax = list(vs.get("max_accel") or [3.0, 3.0, 3.5])
     cruise = float(fp.get("desired_linear_vel", vmax[0]))
+    vy_cap = min(cruise, 0.08)
     mppi.update({
-        "vx_max": cruise, "vx_min": -cruise, "vy_max": cruise, "wz_max": float(vmax[2]),
+        "vx_max": cruise, "vx_min": 0.0, "vy_max": vy_cap, "wz_max": float(vmax[2]),
         "ax_max": float(amax[0]), "ax_min": -float(amax[0]),
         "ay_max": float(amax[1]), "ay_min": -float(amax[1]), "az_max": float(amax[2]),
     })
+    pfc = mppi.setdefault("PreferForwardCritic", {})
+    if isinstance(pfc, dict):
+        pfc["enabled"] = True
+        pfc["cost_weight"] = 50.0
+    critics = mppi.get("critics")
+    if isinstance(critics, list) and "PreferForwardCritic" not in critics:
+        critics.append("PreferForwardCritic")
     diff = mppi.get("motion_model", "DiffDrive")
     if diff == "diff_drive" or isinstance(mppi.get(diff), dict):
         # Lyrical: models are plugins, loaded from <FollowPath>.<name>.plugin.

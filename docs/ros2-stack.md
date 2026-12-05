@@ -447,11 +447,13 @@ installed in the image**, read per distro because jazzy (1.3) and lyrical (1.5.1
 - **A mecanum base follows the path with MPPI and its omni model.** The shared template's
   RotationShim + Regulated Pure Pursuit never commands `vy`, so a base that can strafe turned on
   the spot instead. `nav2.launch.py` swaps FollowPath for the installed MPPI block on a mecanum
-  base. It keeps Nav2's critics and sampling, and writes only this robot's limits: the
-  template's cruise speed for vx and vy, and the velocity smoother's angular and acceleration
-  ceilings, which it would clip to anyway. The model is spelled `Omni` on jazzy. Lyrical
-  loads `omni` as a plugin named by `FollowPath.omni.plugin`. A config whose FollowPath is not
-  the template's controller is left alone.
+  base. It keeps Nav2's critics and sampling, and writes this robot's limits: the template's
+  cruise speed for `vx_max`, `vx_min: 0.0` (no MPPI reverse), `vy_max` capped at `0.08` m/s, and
+  `PreferForwardCritic.cost_weight: 50.0` so the forward-facing camera stays pointed along the
+  travel direction to see obstacles lower than the LiDAR (Nav2's `BackUp` recovery still handles
+  trapped spots), plus the velocity smoother's angular and acceleration ceilings. The model is
+  spelled `Omni` on jazzy. Lyrical loads `omni` as a plugin named by `FollowPath.omni.plugin`. A
+  config whose FollowPath is not the template's controller is left alone.
 - **AMCL** on a saved map takes the installed `amcl` block (see `--map` in the README).
 
 ### Every LiDAR driver is the vendor's, pinned, and patched only to build

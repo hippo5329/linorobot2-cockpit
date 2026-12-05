@@ -61,7 +61,9 @@ def test_jazzy_mecanum_gets_mppi_omni(tmp_path):
     assert fn(nav2, {"kinematics": {"base_type": "mecanum"}}, _share(tmp_path, JAZZY_MPPI))
     fp = nav2["controller_server"]["ros__parameters"]["FollowPath"]
     assert fp["plugin"] == "nav2_mppi_controller::MPPIController" and fp["motion_model"] == "Omni"
-    assert fp["vx_max"] == 0.24 and fp["vy_max"] == 0.24 and fp["wz_max"] == 0.69
+    assert fp["vx_max"] == 0.24 and fp["vx_min"] == 0.0 and fp["vy_max"] == 0.08 and fp["wz_max"] == 0.69
+    assert fp["PreferForwardCritic"]["enabled"] is True and fp["PreferForwardCritic"]["cost_weight"] == 50.0
+    assert "PreferForwardCritic" in fp["critics"]
     assert fp["ax_max"] == 0.8 and fp["az_max"] == 0.87
     assert fp["transform_tolerance"] == 0.3
     assert fp["CostCritic"] == {"enabled": True}, "Nav2's critics stand"
