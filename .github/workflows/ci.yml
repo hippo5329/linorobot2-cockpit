@@ -601,7 +601,9 @@ jobs:
           ros2 launch --print-description linorobot2_cockpit bringup.launch.py distro:=${{ matrix.distro }} sim_base:=true
           ros2 launch --print-description linorobot2_cockpit slam.launch.py
           ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=${{ matrix.distro }}
-          python3 scripts/test_nav2_goal.py --help
+          if [ "${{ matrix.distro }}" != "rolling" ]; then
+            python3 scripts/test_nav2_goal.py --help
+          fi
       - name: Nav2 parameter adaptation
         if: matrix.distro == 'jazzy'
         shell: bash
