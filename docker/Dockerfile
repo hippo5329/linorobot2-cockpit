@@ -241,38 +241,61 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-${ROS_DISTRO}-imu-tools \
         ros-${ROS_DISTRO}-robot-state-publisher \
         ros-${ROS_DISTRO}-joint-state-publisher \
-        ros-${ROS_DISTRO}-slam-toolbox \
         ros-${ROS_DISTRO}-joy-linux \
         ros-${ROS_DISTRO}-teleop-twist-joy \
         lsof usbutils udev curl ca-certificates util-linux \
+    && (apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-slam-toolbox \
+        || echo "[build] no slam_toolbox binary for ${ROS_DISTRO}; building from source next") \
     && rm -rf /var/lib/apt/lists/*
 
-# A depth camera as the scan source on a robot without a LiDAR, or a second
-# obstacle source beside one (scripts/depth_camera.py): depthimage_to_laserscan,
-# and the drivers for upstream linorobot2's depth cameras that apt carries --
-# Intel RealSense and Luxonis OAK-D, both distros (checked 2026-09-26: jazzy
-# depthai 2.12, lyrical 3.4; +~320 MB). Stereolabs ZED needs its SDK and CUDA,
-# which no generic image can carry; bringup says what to install when a ZED is
-# configured and its wrapper is missing. The simulated camera needs only the
-# converter, so the bench tests the path with no camera attached. laser_filters
-# masks the robot's own structure out of the LiDAR scan (scripts/lidar_mask.py).
-# The Orbbec Astra Pro runs on Orbbec's ros2_astra_camera (stage astra, copied in
-# below); these are its runtime libraries -- the -dev packages because their runtime
-# names differ between the distros' Ubuntu bases. openni2_camera stays as the
-# depth-only fallback (depth_camera.model astra_pro_openni2, jazzy 2.2.2, lyrical
-# 2.3.0): scripts/install_orbbec_openni2.py fetches Orbbec's OpenNI2 for it on the robot.
+# Depth cameras + scan filters. depthai-ros-driver and openni2-camera are optional
+# third-party drivers that may lag behind a rolling snapshot, so install them only
+# when apt carries them for this distro.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-${ROS_DISTRO}-depthimage-to-laserscan \
         ros-${ROS_DISTRO}-realsense2-camera \
-        ros-${ROS_DISTRO}-depthai-ros-driver \
-        ros-${ROS_DISTRO}-openni2-camera \
         ros-${ROS_DISTRO}-laser-filters \
         ros-${ROS_DISTRO}-camera-info-manager ros-${ROS_DISTRO}-cv-bridge \
         ros-${ROS_DISTRO}-image-geometry ros-${ROS_DISTRO}-image-publisher \
         ros-${ROS_DISTRO}-image-transport ros-${ROS_DISTRO}-message-filters \
         ros-${ROS_DISTRO}-tf2-eigen ros-${ROS_DISTRO}-tf2-sensor-msgs \
         libuvc-dev libgoogle-glog-dev \
+    && for p in ros-${ROS_DISTRO}-depthai-ros-driver ros-${ROS_DISTRO}-openni2-camera; do \
+           if apt-cache show "$p" >/dev/null 2>&1; then \
+               apt-get install -y --no-install-recommends "$p"; \
+           else \
+               echo "[build] optional driver $p not published for ${ROS_DISTRO}; skipping"; \
+           fi; \
+       done \
     && rm -rf /var/lib/apt/lists/*
+
+# Source fallback for slam_toolbox when apt does not publish ros-<distro>-slam-toolbox
+# (e.g. Rolling while upstream tf2_ros NodeInterfaces PR SteveMacenski/slam_toolbox#922
+# is pending). Built into /opt/slam_ws and chained under /opt/lino_ws.
+RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
+ && if [ -d "/opt/ros/${ROS_DISTRO}/share/slam_toolbox" ]; then \
+        echo "[build] slam_toolbox came from apt; no source build needed"; \
+    else \
+        apt-get update \
+     && apt-get install -y --no-install-recommends \
+            git build-essential cmake python3-colcon-common-extensions python3-rosdep \
+            libceres-dev libsuitesparse-dev libtbb-dev libboost-serialization-dev \
+     && mkdir -p /opt/slam_ws/src \
+     && git clone --depth 1 -b fix/rolling-tf2-ros-node-interfaces \
+            https://github.com/hippo5329/slam_toolbox.git /opt/slam_ws/src/slam_toolbox \
+     && cd /opt/slam_ws \
+     && (rosdep update --rosdistro ${ROS_DISTRO} 2>/dev/null || true) \
+     && rosdep install --from-paths /opt/slam_ws/src --ignore-src -y --rosdistro ${ROS_DISTRO} \
+            --dependency-types=build --dependency-types=buildtool --dependency-types=exec \
+            --skip-keys nav2_map_server \
+     && if ! colcon build --merge-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+                > /tmp/slam.log 2>&1; then \
+            echo "[build] slam_toolbox source build FAILED:"; tail -40 /tmp/slam.log; exit 1; \
+        fi \
+     && tail -5 /tmp/slam.log \
+     && test -f /opt/slam_ws/install/share/slam_toolbox/local_setup.bash \
+     && rm -rf /opt/slam_ws/build /opt/slam_ws/log /opt/slam_ws/src /tmp/slam.log /var/lib/apt/lists/*; \
+    fi
 
 # Nav2. The line this replaces installed `navigation2` and `nav2_bringup` and
 # shrugged if either was missing, which on lyrical meant an image with no
@@ -449,6 +472,7 @@ RUN mkdir -p /opt/cockpit-rviz /rviz \
 # cmake_minimum_required 2.8), so there it is configured with a pip-installed
 # CMake 3 used for this one build and deleted after.
 RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
+ && if [ -f /opt/slam_ws/install/setup.sh ]; then . /opt/slam_ws/install/setup.sh; fi \
  && if [ -d /ws/docker/vendor/YDLidar-SDK ]; then \
         CM=cmake; \
         if [ "$(cmake --version | head -1 | grep -o '[0-9]*' | head -1)" -ge 4 ]; then \
@@ -493,6 +517,7 @@ RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
  && . /opt/lino_ws/setup.sh \
  && ros2 pkg prefix linorobot2_cockpit \
  && ros2 pkg prefix ldlidar_stl_ros2 \
+ && ros2 pkg prefix slam_toolbox \
  && test -f "$(ros2 pkg prefix linorobot2_cockpit)/share/linorobot2_cockpit/launchers/bringup.launch.py" \
  && echo "[build] ROS overlay OK"
 
