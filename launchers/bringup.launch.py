@@ -572,14 +572,14 @@ def launch_setup(context, *args, **kwargs):
             parameters=[ekf_params_path],
             remappings=[("odometry/filtered", "odom")],
         ),
-        # 2a. In ROS 2 Rolling, robot_localization's ekf_node became a LifecycleNode
-        # that stays Unconfigured until transitioned. Configure and activate it
-        # automatically on Rolling (no-op on Jazzy/Lyrical).
+        # 2a. In ROS 2 Lyrical and Rolling, robot_localization's ekf_node is a
+        # LifecycleNode that stays Unconfigured until transitioned. Configure
+        # and activate it automatically on Lyrical/Rolling (no-op on Jazzy).
         ExecuteProcess(
             condition=IfCondition(
                 "true" if context.launch_configurations.get(
                     "distro", os.environ.get("ROS_DISTRO", "")
-                ).strip().lower() == "rolling" else "false"
+                ).strip().lower() in ("lyrical", "rolling") else "false"
             ),
             cmd=[
                 "bash", "-c",
