@@ -418,9 +418,13 @@ jobs:
             || { echo "::error::lidar.cpp's forwarding path is not in ${{ matrix.env }}"; exit 1; }
 
   ros2:
-    name: ROS 2 package and launch files (jazzy)
+    name: ROS 2 package, launch & sim smoke (${{ matrix.distro }})
     runs-on: ubuntu-24.04
-    container: ros:jazzy-ros-base
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [jazzy, lyrical, rolling]
+    container: ros:${{ matrix.distro }}-ros-base
     steps:
       # actions/checkout is a JavaScript action, so it needs node INSIDE the job
       # container. GitHub's hosted runner injects one; act_runner does not, and
@@ -471,15 +475,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Dependencies
         run: |
-          apt-get update && apt-get install -y --no-install-recommends \
-            python3-colcon-common-extensions python3-yaml \
-            ros-jazzy-nav2-bringup ros-jazzy-slam-toolbox ros-jazzy-robot-localization \
-            ros-jazzy-imu-tools ros-jazzy-robot-state-publisher \
-            ros-jazzy-rosbridge-server
+          DISTRO="${{ matrix.distro }}"
+          PKGS="python3-colcon-common-extensions python3-yaml \
+            ros-${DISTRO}-robot-localization ros-${DISTRO}-imu-tools \
+            ros-${DISTRO}-robot-state-publisher ros-${DISTRO}-rosbridge-server"
+          if [ "$DISTRO" = "jazzy" ]; then
+            PKGS="$PKGS ros-jazzy-nav2-bringup ros-jazzy-slam-toolbox"
+          fi
+          apt-get update -qq && apt-get install -y --no-install-recommends $PKGS
       - name: colcon build
         shell: bash
         run: |
-          source /opt/ros/jazzy/setup.bash
+          source /opt/ros/${{ matrix.distro }}/setup.bash
           # The workspace must live OUTSIDE the checkout: `cp -r . ws/src/...` with
           # ws inside the repo is a copy of a directory into itself and GNU cp refuses.
           mkdir -p "$RUNNER_TEMP/ws/src"
@@ -488,7 +495,7 @@ jobs:
       - name: Launch descriptions parse
         shell: bash
         run: |
-          source /opt/ros/jazzy/setup.bash && source "$RUNNER_TEMP/ws/install/setup.bash"
+          source /opt/ros/${{ matrix.distro }}/setup.bash && source "$RUNNER_TEMP/ws/install/setup.bash"
           export COCKPIT_CONFIG_DIR="$RUNNER_TEMP/cfg"
           # The option goes BEFORE the package, never between the launch file and
           # its arguments: `ros2 launch <pkg> <file> --print-description distro:=jazzy`
@@ -496,13 +503,35 @@ jobs:
           # longer recognises -- `ros2: error: unrecognized arguments: distro:=jazzy`,
           # exit 2, with the description of the PREVIOUS launch file already printed
           # so the step looks like it got further than it did.
-          ros2 launch --print-description linorobot2_cockpit bringup.launch.py
-          ros2 launch --print-description linorobot2_cockpit slam.launch.py
-          ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=jazzy
-          ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=lyrical
-          ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=rolling
+          ros2 launch --print-description linorobot2_cockpit bringup.launch.py distro:=${{ matrix.distro }} sim_base:=true
+          if [ "${{ matrix.distro }}" = "jazzy" ]; then
+            ros2 launch --print-description linorobot2_cockpit slam.launch.py
+            ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=jazzy
+            ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=lyrical
+            ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=rolling
+          fi
           python3 scripts/test_nav2_goal.py --help
+      - name: Sim base bringup smoke test (/odom, /imu/data, /scan)
+        shell: bash
+        run: |
+          source /opt/ros/${{ matrix.distro }}/setup.bash && source "$RUNNER_TEMP/ws/install/setup.bash"
+          export COCKPIT_CONFIG_DIR="$RUNNER_TEMP/cfg"
+          export ROS_DOMAIN_ID=99
+          export ROS_LOCALHOST_ONLY=1
+          ros2 launch linorobot2_cockpit bringup.launch.py \
+            distro:=${{ matrix.distro }} sim_base:=true > "$RUNNER_TEMP/bringup.log" 2>&1 &
+          LPID=$!
+          trap 'kill -TERM $LPID 2>/dev/null; sleep 1; kill -KILL $LPID 2>/dev/null || true' EXIT
+          for topic in /odom /imu/data /scan; do
+            if ! timeout 45 ros2 topic echo --once "$topic" >/dev/null; then
+              echo "::error::Sim smoke test failed on ${{ matrix.distro }}: no message on $topic within 45s"
+              tail -n 120 "$RUNNER_TEMP/bringup.log"
+              exit 1
+            fi
+            echo "OK: $topic published on ${{ matrix.distro }}"
+          done
       - name: Nav2 parameter adaptation
+        if: matrix.distro == 'jazzy'
         shell: bash
         run: |
           source /opt/ros/jazzy/setup.bash
