@@ -53,9 +53,13 @@ uint32_t uros_rx_cnt = 0;
 uint32_t ld_tx_cnt = 0;
 
 // Framing parser state (S3-CAM -> Yahboom)
+// Heap-allocated on demand in initCamBridge() rather than static .bss:
+// frame_buf + uros_rx_q + lidar_tx_q total ~9.2 KB of DRAM, which otherwise
+// overflows ESP32 dram0_0_seg under espressif32@9.0.0 even on boards with no
+// camera bridge configured.
 enum ParseState : uint8_t { WAIT_S0, WAIT_S1, READ_HDR, READ_BODY };
 ParseState pstate = WAIT_S0;
-uint8_t frame_buf[kMaxFrame];
+uint8_t *frame_buf = nullptr;
 size_t frame_pos = 0;
 size_t frame_need = 0;
 
@@ -72,13 +76,13 @@ struct UrosSlot {
     uint16_t len;
     uint8_t data[kUrosQMax];
 };
-UrosSlot uros_rx_q[kUrosQSlots];
+UrosSlot *uros_rx_q = nullptr;
 volatile uint8_t uros_rx_head = 0;
 volatile uint8_t uros_rx_tail = 0;
 
 // LD19 TX byte ring buffer (filled by lidar.cpp UART1 callback, drained by pollCamBridge onto UART2)
 constexpr size_t kLidarQSize = 2048;
-uint8_t lidar_tx_q[kLidarQSize];
+uint8_t *lidar_tx_q = nullptr;
 volatile size_t lidar_tx_head = 0;
 volatile size_t lidar_tx_tail = 0;
 portMUX_TYPE lidar_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -264,6 +268,14 @@ void initCamBridge(void) {
     const int rx = envInt("cam_rx", -1);
     const int tx = envInt("cam_tx", -1);
     if (rx < 0) {
+        active = false;
+        return;
+    }
+    if (!frame_buf) frame_buf = static_cast<uint8_t *>(malloc(kMaxFrame));
+    if (!uros_rx_q) uros_rx_q = static_cast<UrosSlot *>(malloc(sizeof(UrosSlot) * kUrosQSlots));
+    if (!lidar_tx_q) lidar_tx_q = static_cast<uint8_t *>(malloc(kLidarQSize));
+    if (!frame_buf || !uros_rx_q || !lidar_tx_q) {
+        Serial.println("[cam_bridge] OOM allocating bridge buffers; disabled");
         active = false;
         return;
     }

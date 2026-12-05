@@ -911,8 +911,16 @@ void linoWdtFeed(void)  { wdtFeed(); }
 // release.yml read it with `strings` to prove the /cmd_vel default (chosen from
 // the distro, in setup) is the profile's own. A bare "jazzy" cannot prove it:
 // that comparison puts the literal into every image, lyrical ones included.
-static const char fw_distro_tag[] = "FW_ROS_DISTRO=" FW_ROS_DISTRO;
-#define FW_DISTRO (fw_distro_tag + sizeof("FW_ROS_DISTRO=") - 1)
+// Leading NUL guarantees a clean string boundary even when the linker places
+// `.rodata.fw_distro_tag` immediately after a non-NUL-terminated binary table
+// (observed under espressif32@9.0.0 / GCC 15). Read through a volatile pointer
+// so the compiler cannot constant-fold away the prefix.
+static const char fw_distro_tag[] = "\0FW_ROS_DISTRO=" FW_ROS_DISTRO;
+static inline const char *fwDistro() {
+    const char *volatile p = fw_distro_tag;
+    return p + sizeof("\0FW_ROS_DISTRO=") - 1;
+}
+#define FW_DISTRO fwDistro()
 // A name for the board, so two identical ones on a bench are telling apart from
 // their own output. What can honestly answer differs by family, and the KEY says
 // which question was answered -- the two are not interchangeable:
