@@ -229,7 +229,7 @@ jobs:
             -e ROS_LOCALHOST_ONLY=1 \
             --entrypoint bash \
             cockpit-ci:${{ matrix.distro }} -lc '
-              set -euo pipefail
+              set -eo pipefail
               source /opt/ros/${ROS_DISTRO}/setup.bash
               source /uros_ws/install/setup.bash
               source /opt/lino_ws/setup.bash
@@ -245,6 +245,18 @@ jobs:
               }
               trap cleanup EXIT
 
+              wait_topic() {
+                local topic="$1" deadline=$(( $(date +%s) + 45 ))
+                while [ "$(date +%s)" -lt "$deadline" ]; do
+                  if timeout 10 ros2 topic echo --once "$topic" >/dev/null 2>&1; then
+                    echo "OK: $topic published on ${ROS_DISTRO}"
+                    return 0
+                  fi
+                  sleep 1
+                done
+                return 1
+              }
+
               ros2 launch linorobot2_cockpit bringup.launch.py \
                 distro:=${ROS_DISTRO} \
                 config_file:="$COCKPIT_CONFIG_DIR/bare_sim_config.yaml" \
@@ -252,12 +264,11 @@ jobs:
               PIDS+=($!)
 
               for topic in /odom/unfiltered /odom /imu/data /scan; do
-                if ! timeout 45 ros2 topic echo --once "$topic" >/dev/null; then
+                if ! wait_topic "$topic"; then
                   echo "::error::Sim MCU bringup failed on ${ROS_DISTRO}: no message on $topic within 45s"
                   tail -n 120 /tmp/bringup.log
                   exit 1
                 fi
-                echo "OK: $topic published on ${ROS_DISTRO}"
               done
 
               # Prove the compiled C++ firmware ran (not the Python sim_base fallback).
@@ -269,16 +280,27 @@ jobs:
 
               ros2 launch linorobot2_cockpit slam.launch.py > /tmp/slam.log 2>&1 &
               PIDS+=($!)
-              if ! timeout 45 ros2 topic echo --once /map >/dev/null; then
+              if ! wait_topic /map; then
                 echo "::error::SLAM failed on ${ROS_DISTRO}: no /map within 45s"
                 tail -n 120 /tmp/slam.log
                 exit 1
               fi
-              echo "OK: /map published on ${ROS_DISTRO}"
 
               ros2 launch linorobot2_cockpit nav2.launch.py \
                 distro:=${ROS_DISTRO} > /tmp/nav2.log 2>&1 &
               PIDS+=($!)
+              deadline=$(( $(date +%s) + 60 ))
+              while [ "$(date +%s)" -lt "$deadline" ]; do
+                grep -q "Managed nodes are active" /tmp/nav2.log 2>/dev/null && break
+                sleep 1
+              done
+              if ! grep -q "Managed nodes are active" /tmp/nav2.log 2>/dev/null; then
+                echo "::error::Nav2 failed to activate managed nodes on ${ROS_DISTRO}"
+                tail -n 80 /tmp/nav2.log
+                exit 1
+              fi
+              echo "OK: Nav2 managed nodes active on ${ROS_DISTRO}"
+
               if ! python3 -u /ws/scripts/test_nav2_goal.py --require-goal --timeout 120; then
                 echo "::error::Nav2 Sim MCU goal failed on ${ROS_DISTRO}"
                 echo "=== bringup.log (tail) ==="; tail -n 60 /tmp/bringup.log
