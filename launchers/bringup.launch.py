@@ -586,12 +586,16 @@ def launch_setup(context, *args, **kwargs):
                 (
                     f"EKF_NODE=/{ns}/ekf_filter_node; " if ns else "EKF_NODE=/ekf_filter_node; "
                 ) + (
-                    "for i in $(seq 1 30); do "
-                    "ros2 lifecycle get \"$EKF_NODE\" >/dev/null 2>&1 && break; "
+                    "for i in $(seq 1 40); do "
+                    "st=$(ros2 lifecycle get \"$EKF_NODE\" 2>/dev/null || true); "
+                    "case \"$st\" in "
+                    "*inactive*) ros2 lifecycle set \"$EKF_NODE\" activate >/dev/null 2>&1 || true ;; "
+                    "*active*) exit 0 ;; "
+                    "*unconfigured*) ros2 lifecycle set \"$EKF_NODE\" configure >/dev/null 2>&1 || true ;; "
+                    "esac; "
                     "sleep 0.5; "
                     "done; "
-                    "ros2 lifecycle set \"$EKF_NODE\" configure && "
-                    "ros2 lifecycle set \"$EKF_NODE\" activate"
+                    "exit 1"
                 ),
             ],
             output="screen",
