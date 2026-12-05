@@ -157,9 +157,13 @@ jobs:
         run: kill "$(cat "$RUNNER_TEMP/cockpit.pid")" 2>/dev/null || true
 
   image:
-    name: Robot image (jazzy) and its ROS workspace
+    name: Robot image (${{ matrix.distro }}) & Sim MCU SLAM/Nav2
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [jazzy, lyrical, rolling]
     steps:
       - uses: actions/checkout@v4
       - name: Stage the sibling ROS package (LD19 driver)
@@ -202,23 +206,88 @@ jobs:
           # hosted runner too.
           driver-opts: network=host
           buildkitd-config-inline: ${{ steps.buildkitd.outputs.config }}
-      # Build only -- no push, no registry credentials. The point is that the
-      # image is built at all on a CLEAN checkout: rc-20260919 shipped a
-      # half-built ROS workspace on both distros because CMakeLists.txt
-      # installed the gitignored maps/, which exists in a developer tree and
-      # not here, and nothing between that error and the release ever looked
-      # at the image. The Dockerfile now asserts the overlay itself; this job
-      # is what makes those assertions run before a tag rather than during it.
+      # Build and load into the local daemon so the next step boots the real
+      # robot image with the compiled Sim MCU firmware (micro_ros_agent +
+      # sim_mcu_firmware + ldlidar_ros2_node + EKF + SLAM + Nav2).
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: docker/Dockerfile
           push: false
+          load: true
+          tags: cockpit-ci:${{ matrix.distro }}
           build-args: |
-            ROS_DISTRO=jazzy
+            ROS_DISTRO=${{ matrix.distro }}
             LINO_GIT_REV=${{ github.sha }}
-          cache-from: type=gha,scope=robot-jazzy
-          cache-to: type=gha,mode=max,scope=robot-ci-jazzy
+          cache-from: type=gha,scope=robot-${{ matrix.distro }}
+          cache-to: type=gha,mode=max,scope=robot-ci-${{ matrix.distro }}
+      - name: Sim MCU (firmware) + SLAM + Nav2 smoke test
+        run: |
+          docker run --rm --network none \
+            -e ROS_DISTRO=${{ matrix.distro }} \
+            -e ROS_DOMAIN_ID=99 \
+            -e ROS_LOCALHOST_ONLY=1 \
+            --entrypoint bash \
+            cockpit-ci:${{ matrix.distro }} -lc '
+              set -euo pipefail
+              source /opt/ros/${ROS_DISTRO}/setup.bash
+              source /uros_ws/install/setup.bash
+              source /opt/lino_ws/setup.bash
+              export COCKPIT_CONFIG_DIR=/tmp/ci-cfg
+              mkdir -p "$COCKPIT_CONFIG_DIR"
+              python3 /ws/scripts/gen_bare_config.py sim -o "$COCKPIT_CONFIG_DIR/bare_sim_config.yaml"
+
+              PIDS=()
+              cleanup() {
+                for p in "${PIDS[@]}"; do kill -TERM "$p" 2>/dev/null || true; done
+                sleep 1
+                for p in "${PIDS[@]}"; do kill -KILL "$p" 2>/dev/null || true; done
+              }
+              trap cleanup EXIT
+
+              ros2 launch linorobot2_cockpit bringup.launch.py \
+                distro:=${ROS_DISTRO} \
+                config_file:="$COCKPIT_CONFIG_DIR/bare_sim_config.yaml" \
+                controller:=sim > /tmp/bringup.log 2>&1 &
+              PIDS+=($!)
+
+              for topic in /odom/unfiltered /odom /imu/data /scan; do
+                if ! timeout 45 ros2 topic echo --once "$topic" >/dev/null; then
+                  echo "::error::Sim MCU bringup failed on ${ROS_DISTRO}: no message on $topic within 45s"
+                  tail -n 120 /tmp/bringup.log
+                  exit 1
+                fi
+                echo "OK: $topic published on ${ROS_DISTRO}"
+              done
+
+              # Prove the compiled C++ firmware ran (not the Python sim_base fallback).
+              if ! grep -q "sim_mcu_firmware" /tmp/bringup.log; then
+                echo "::error::sim_mcu_firmware did not launch on ${ROS_DISTRO}"
+                tail -n 120 /tmp/bringup.log
+                exit 1
+              fi
+
+              ros2 launch linorobot2_cockpit slam.launch.py > /tmp/slam.log 2>&1 &
+              PIDS+=($!)
+              if ! timeout 45 ros2 topic echo --once /map >/dev/null; then
+                echo "::error::SLAM failed on ${ROS_DISTRO}: no /map within 45s"
+                tail -n 120 /tmp/slam.log
+                exit 1
+              fi
+              echo "OK: /map published on ${ROS_DISTRO}"
+
+              ros2 launch linorobot2_cockpit nav2.launch.py \
+                distro:=${ROS_DISTRO} > /tmp/nav2.log 2>&1 &
+              PIDS+=($!)
+              if ! python3 -u /ws/scripts/test_nav2_goal.py --require-goal --timeout 120; then
+                echo "::error::Nav2 Sim MCU goal failed on ${ROS_DISTRO}"
+                echo "=== bringup.log (tail) ==="; tail -n 60 /tmp/bringup.log
+                echo "=== slam.log (tail) ==="; tail -n 60 /tmp/slam.log
+                echo "=== nav2.log (tail) ==="; tail -n 80 /tmp/nav2.log
+                exit 1
+              fi
+              echo "SIM_MCU_SLAM_NAV2_OK distro=${ROS_DISTRO}"
+            '
 
   firmware:
     name: Firmware ${{ matrix.env }}
@@ -418,7 +487,7 @@ jobs:
             || { echo "::error::lidar.cpp's forwarding path is not in ${{ matrix.env }}"; exit 1; }
 
   ros2:
-    name: ROS 2 package, launch & sim smoke (${{ matrix.distro }})
+    name: ROS 2 package and launch files (${{ matrix.distro }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -476,11 +545,9 @@ jobs:
       - name: Dependencies
         run: |
           DISTRO="${{ matrix.distro }}"
-          PKGS="python3-colcon-common-extensions python3-yaml \
-            ros-${DISTRO}-nav2-bringup ros-${DISTRO}-slam-toolbox \
-            ros-${DISTRO}-robot-localization ros-${DISTRO}-imu-tools \
-            ros-${DISTRO}-robot-state-publisher ros-${DISTRO}-rosbridge-server"
-          apt-get update -qq && apt-get install -y --no-install-recommends $PKGS
+          apt-get update -qq && apt-get install -y --no-install-recommends \
+            python3-colcon-common-extensions python3-yaml \
+            ros-${DISTRO}-nav2-bringup ros-${DISTRO}-slam-toolbox
       - name: colcon build
         shell: bash
         run: |
@@ -505,53 +572,6 @@ jobs:
           ros2 launch --print-description linorobot2_cockpit slam.launch.py
           ros2 launch --print-description linorobot2_cockpit nav2.launch.py distro:=${{ matrix.distro }}
           python3 scripts/test_nav2_goal.py --help
-      - name: Sim base + SLAM + Nav2 smoke test
-        shell: bash
-        run: |
-          source /opt/ros/${{ matrix.distro }}/setup.bash && source "$RUNNER_TEMP/ws/install/setup.bash"
-          export COCKPIT_CONFIG_DIR="$RUNNER_TEMP/cfg"
-          export ROS_DOMAIN_ID=99
-          export ROS_LOCALHOST_ONLY=1
-          PIDS=()
-          cleanup() {
-            for p in "${PIDS[@]}"; do kill -TERM "$p" 2>/dev/null || true; done
-            sleep 1
-            for p in "${PIDS[@]}"; do kill -KILL "$p" 2>/dev/null || true; done
-          }
-          trap cleanup EXIT
-
-          ros2 launch linorobot2_cockpit bringup.launch.py \
-            distro:=${{ matrix.distro }} sim_base:=true > "$RUNNER_TEMP/bringup.log" 2>&1 &
-          PIDS+=($!)
-          for topic in /odom /imu/data /scan; do
-            if ! timeout 45 ros2 topic echo --once "$topic" >/dev/null; then
-              echo "::error::Sim bringup failed on ${{ matrix.distro }}: no message on $topic within 45s"
-              tail -n 120 "$RUNNER_TEMP/bringup.log"
-              exit 1
-            fi
-            echo "OK: $topic published on ${{ matrix.distro }}"
-          done
-
-          ros2 launch linorobot2_cockpit slam.launch.py > "$RUNNER_TEMP/slam.log" 2>&1 &
-          PIDS+=($!)
-          if ! timeout 45 ros2 topic echo --once /map >/dev/null; then
-            echo "::error::SLAM failed on ${{ matrix.distro }}: no /map within 45s"
-            tail -n 120 "$RUNNER_TEMP/slam.log"
-            exit 1
-          fi
-          echo "OK: /map published on ${{ matrix.distro }}"
-
-          ros2 launch linorobot2_cockpit nav2.launch.py \
-            distro:=${{ matrix.distro }} > "$RUNNER_TEMP/nav2.log" 2>&1 &
-          PIDS+=($!)
-          if ! python3 -u scripts/test_nav2_goal.py --require-goal --timeout 120; then
-            echo "::error::Nav2 sim goal failed on ${{ matrix.distro }}"
-            echo "=== bringup.log (tail) ==="; tail -n 60 "$RUNNER_TEMP/bringup.log"
-            echo "=== slam.log (tail) ==="; tail -n 60 "$RUNNER_TEMP/slam.log"
-            echo "=== nav2.log (tail) ==="; tail -n 80 "$RUNNER_TEMP/nav2.log"
-            exit 1
-          fi
-          echo "SIM_SLAM_NAV2_OK distro=${{ matrix.distro }}"
       - name: Nav2 parameter adaptation
         if: matrix.distro == 'jazzy'
         shell: bash
