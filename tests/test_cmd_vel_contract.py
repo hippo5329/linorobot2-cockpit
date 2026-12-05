@@ -35,7 +35,7 @@ def test_build_prebuilt_checks_both_types_and_the_distro_stamp():
 
 def test_the_firmware_carries_the_stamp_and_defaults_from_it():
     main = open(os.path.join(REPO_ROOT, "firmware", "src", "main.cpp")).read()
-    assert '"FW_ROS_DISTRO=" FW_ROS_DISTRO' in main
+    assert re.search(r'"(\\0)?FW_ROS_DISTRO=" FW_ROS_DISTRO', main)
     # The banner prints from the tag, which is what keeps it in the linked image.
     assert re.search(r"toolName\(app_mode\), FW_DISTRO,", main)
     assert "const char *d = FW_DISTRO;" in main
