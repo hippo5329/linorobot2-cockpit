@@ -24,16 +24,32 @@ def test_drivetrain_is_the_first_thing_setup_does():
     assert body.count("initDrivetrain();") == 1
 
 
+def _class_body(h, cls):
+    m = re.search(r"class %s:.*?\n};" % cls, h, re.S)
+    assert m, cls
+    return m.group(0)
+
+
+def _begin_body(h, cls):
+    body = _class_body(h, cls)
+    m = re.search(r"\n        void begin\(\) override\n        \{.*?\n        \}\n", body, re.S)
+    assert m, cls
+    return m.group(0)
+
+
 def test_every_driver_pulls_its_pins_low_before_output():
     h = _read("common", "lib", "motor", "default_motor.h")
     for cls in ("Generic2", "Generic1", "BTS7960"):
         for ctor in re.findall(r"\n\s+%s\([^)]*\):.*?\n        }\n" % cls, h, re.S):
-            assert "pinMode(" not in ctor, cls
-            assert "motorPinLow(" in ctor, cls
+            for forbidden in ("pinMode(", "digitalWrite(", "analogWrite(", "motorPinLow(", "enable("):
+                assert forbidden not in ctor, (cls, forbidden)
+        begin = _begin_body(h, cls)
+        assert "pinMode(" not in begin, cls
+        assert "motorPinLow(" in begin, cls
 
 
 def test_a_bts7960_is_enabled_last():
     h = _read("common", "lib", "motor", "default_motor.h")
-    ctor = re.search(r"BTS7960\(float pwm_frequency, int pwm_bits, bool invert, int enable_pin.*?\n        }\n", h, re.S).group(0)
-    assert ctor.rstrip().rstrip("}").rstrip().endswith("enable(enable_pin);")
-    assert ctor.index("analogWrite(in_b_pin_, 0)") < ctor.index("enable(enable_pin);")
+    begin = _begin_body(h, "BTS7960")
+    assert begin.rstrip().rstrip("}").rstrip().endswith("enable(enable_pin_);")
+    assert begin.index("analogWrite(in_b_pin_, 0)") < begin.index("enable(enable_pin_);")
