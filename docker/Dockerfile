@@ -342,9 +342,10 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
+ && if [ -f /opt/slam_ws/install/setup.sh ]; then . /opt/slam_ws/install/setup.sh; fi \
  && if [ -d "/opt/ros/${ROS_DISTRO}/share/nav2_bringup" ]; then \
         echo "[build] nav2_bringup came from apt; no source build needed"; \
-    else \
+    elif [ -d "/opt/ros/${ROS_DISTRO}/share/nav2_common" ]; then \
         apt-get update \
      && mkdir -p /opt/nav2_ws/src \
      && cd /opt/nav2_ws/src \
@@ -366,7 +367,41 @@ RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
         fi \
      && tail -5 /tmp/nav2.log \
      && test -f /opt/nav2_ws/install/share/nav2_bringup/local_setup.bash \
-     && rm -rf /opt/nav2_ws/build /opt/nav2_ws/log /tmp/nav2.log /var/lib/apt/lists/*; \
+     && rm -rf /opt/nav2_ws/build /opt/nav2_ws/log /opt/nav2_ws/src /tmp/nav2.log /var/lib/apt/lists/*; \
+    else \
+        apt-get update \
+     && apt-get install -y --no-install-recommends \
+            git build-essential cmake python3-colcon-common-extensions python3-rosdep \
+            libceres-dev libsuitesparse-dev libboost-all-dev libompl-dev \
+            libgraphicsmagick++-dev libxtensor-dev nlohmann-json3-dev \
+            ros-${ROS_DISTRO}-behaviortree-cpp ros-${ROS_DISTRO}-bondcpp ros-${ROS_DISTRO}-bond \
+            ros-${ROS_DISTRO}-angles ros-${ROS_DISTRO}-diagnostics ros-${ROS_DISTRO}-diagnostic-updater \
+            ros-${ROS_DISTRO}-test-msgs ros-${ROS_DISTRO}-twist-mux ros-${ROS_DISTRO}-xacro \
+            ros-${ROS_DISTRO}-rviz-common ros-${ROS_DISTRO}-rviz-default-plugins \
+            ros-${ROS_DISTRO}-rviz-rendering ros-${ROS_DISTRO}-interactive-markers \
+            ros-${ROS_DISTRO}-pcl-conversions ros-${ROS_DISTRO}-pcl-ros \
+     && mkdir -p /opt/nav2_ws/src \
+     && cd /opt/nav2_ws/src \
+     && (git clone --depth 1 -b ${ROS_DISTRO} https://github.com/ros-navigation/navigation2.git navigation2 \
+         || git clone --depth 1 -b main https://github.com/ros-navigation/navigation2.git navigation2) \
+     && find /opt/nav2_ws/src/navigation2 -maxdepth 3 -type d -name nav2_system_tests -exec touch {}/COLCON_IGNORE \; \
+     && cd /opt/nav2_ws \
+     && (rosdep update --rosdistro ${ROS_DISTRO} 2>/dev/null || true) \
+     && (rosdep install --from-paths /opt/nav2_ws/src --ignore-src -y --rosdistro ${ROS_DISTRO} \
+             --dependency-types=build --dependency-types=buildtool --dependency-types=exec \
+             --skip-keys 'navigation2 nav2_system_tests microxrcedds_agent' || true) \
+     && if ! colcon build --merge-install --parallel-workers 8 \
+                --packages-up-to nav2_bringup nav2_map_server nav2_amcl \
+                nav2_navfn_planner nav2_regulated_pure_pursuit_controller nav2_dwb_controller \
+                nav2_bt_navigator nav2_behaviors nav2_waypoint_follower nav2_velocity_smoother \
+                nav2_collision_monitor nav2_lifecycle_manager nav2_costmap_2d nav2_msgs nav2_smoother \
+                --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+                > /tmp/nav2.log 2>&1; then \
+            echo "[build] Nav2 full source build FAILED:"; tail -60 /tmp/nav2.log; exit 1; \
+        fi \
+     && tail -10 /tmp/nav2.log \
+     && test -f /opt/nav2_ws/install/share/nav2_bringup/local_setup.bash \
+     && rm -rf /opt/nav2_ws/build /opt/nav2_ws/log /opt/nav2_ws/src /tmp/nav2.log /var/lib/apt/lists/*; \
     fi
 
 # esptool from pip rather than the archive: the packaged version lags behind
@@ -473,6 +508,7 @@ RUN mkdir -p /opt/cockpit-rviz /rviz \
 # CMake 3 used for this one build and deleted after.
 RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
  && if [ -f /opt/slam_ws/install/setup.sh ]; then . /opt/slam_ws/install/setup.sh; fi \
+ && if [ -f /opt/nav2_ws/install/setup.sh ]; then . /opt/nav2_ws/install/setup.sh; fi \
  && if [ -d /ws/docker/vendor/YDLidar-SDK ]; then \
         CM=cmake; \
         if [ "$(cmake --version | head -1 | grep -o '[0-9]*' | head -1)" -ge 4 ]; then \
