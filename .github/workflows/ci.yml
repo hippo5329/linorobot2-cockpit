@@ -162,6 +162,9 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      # Run one buildx + Sim MCU SLAM/Nav2 container at a time so multiple
+      # buildkit daemons do not exhaust the self-hosted runner's pids.max limit.
+      max-parallel: 1
       matrix:
         distro: [jazzy, lyrical, rolling]
     steps:
@@ -513,6 +516,9 @@ jobs:
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
+      # Run one buildx + Sim MCU SLAM/Nav2 container at a time so multiple
+      # buildkit daemons do not exhaust the self-hosted runner's pids.max limit.
+      max-parallel: 1
       matrix:
         distro: [jazzy, lyrical, rolling]
     container: ros:${{ matrix.distro }}-ros-base
@@ -567,9 +573,11 @@ jobs:
       - name: Dependencies
         run: |
           DISTRO="${{ matrix.distro }}"
-          apt-get update -qq && apt-get install -y --no-install-recommends \
-            python3-colcon-common-extensions python3-yaml \
-            ros-${DISTRO}-nav2-bringup ros-${DISTRO}-slam-toolbox
+          PKGS="python3-colcon-common-extensions python3-yaml"
+          if [ "$DISTRO" != "rolling" ]; then
+            PKGS="$PKGS ros-${DISTRO}-nav2-bringup ros-${DISTRO}-slam-toolbox"
+          fi
+          apt-get update -qq && apt-get install -y --no-install-recommends $PKGS
       - name: colcon build
         shell: bash
         run: |

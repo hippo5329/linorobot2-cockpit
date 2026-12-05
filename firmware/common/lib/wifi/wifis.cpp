@@ -27,6 +27,7 @@
 #include <WiFiMulti.h>
 #if defined(ARDUINO_ARCH_ESP32)
 #include <esp_wifi.h>
+#include "cam_bridge.h"
 #endif
 // How long setup() waits for the AP before carrying on without it, and how
 // often loop() retries afterwards. The retry interval is not a politeness
@@ -200,6 +201,13 @@ void wifiRejoin(const char *why)
     WiFi.disconnect();   // runWifis(): not connected -> wifiMulti.run(), then wifiAwake()
 }
 
+static volatile bool wifi_force_reconnect = false;
+
+void wifiForceReconnect(void)
+{
+    wifi_force_reconnect = true;
+}
+
 void runWifis(void)
 {
     static uint8_t dis_bssid[6]; // check previous disconnected bssid to avoid repeated disconnection
@@ -219,6 +227,12 @@ void runWifis(void)
     static const bool wanted = wifiWanted();
     if (!wanted)
         return;
+#if defined(ARDUINO_ARCH_ESP32)
+    // While cam_bridge is in S3-CAM backup mode, Yahboom's Wi-Fi is intentionally
+    // WIFI_OFF so only one radio transmits. Do not call wifiMulti.run() then.
+    if (camBridgeBackupActive())
+        return;
+#endif
 
     // The link's health to syslog every `wifi_monitor` minutes (env; 0 = off).
     static const uint16_t monitor_min = envU16("wifi_monitor", 2);
@@ -241,14 +255,34 @@ void runWifis(void)
     // initWifis() can return without a link, the disconnected case is reachable
     // for the whole life of the robot, not just between AP dropouts.
     static bool was_connected = true;   // initWifis() already woke the first link
+    static uint32_t disconnected_since_ms = 0;
     if (WiFi.status() == WL_CONNECTED) {
         if (!was_connected)
             wifiAwake();                // a reconnect is a new link
         was_connected = true;
+        disconnected_since_ms = 0;
+        wifi_force_reconnect = false;
         wifiMulti.run();
     } else {
         was_connected = false;
-        EXECUTE_EVERY_N_MS(WIFI_RETRY_INTERVAL_MS, wifiMulti.run());
+        if (!disconnected_since_ms)
+            disconnected_since_ms = millis();
+        if (wifi_force_reconnect) {
+            wifi_force_reconnect = false;
+            wifiMulti.run();
+        } else {
+            EXECUTE_EVERY_N_MS(WIFI_RETRY_INTERVAL_MS, wifiMulti.run());
+        }
+#if defined(ARDUINO_ARCH_ESP32)
+        // Last-resort recovery for OTA-only robots: if primary Wi-Fi stays down
+        // for 180 s continuously (not in backup mode), reboot cleanly so the
+        // radio cannot stay permanently wedged.
+        if (millis() - disconnected_since_ms >= 180000UL) {
+            Serial.println("[wifi] disconnected 180 s -> rebooting to recover radio");
+            delay(50);
+            ESP.restart();
+        }
+#endif
     }
 }
 #endif // HAS_WIFI

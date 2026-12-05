@@ -86,7 +86,7 @@ uint16_t crc16_ccitt(const uint8_t* data, size_t len, uint16_t crc = 0xFFFF) {
 // Persistent settings (NVS namespace "s3cam")
 Preferences prefs;
 String ssid, psk, ota_pw, dev_name = "mc200-cam";
-String wifi_mode = "on_demand";  // "always" or "on_demand"
+String wifi_mode = "always";  // "always" (OTA always reachable) or "on_demand"
 framesize_t frame_sz = FRAMESIZE_QVGA;
 int quality = 12;
 int fps = 5;
@@ -141,8 +141,8 @@ void load_settings() {
     psk = prefs.getString("psk", "");
     ota_pw = prefs.getString("ota_pw", "");
     dev_name = prefs.getString("name", "mc200-cam");
-    wifi_mode = prefs.getString("wifi_mode", "on_demand");
-    if (wifi_mode != "always" && wifi_mode != "on_demand") wifi_mode = "on_demand";
+    wifi_mode = prefs.getString("wifi_mode", "always");
+    if (wifi_mode != "always" && wifi_mode != "on_demand") wifi_mode = "always";
     const String f = prefs.getString("frame", "qvga");
     frame_sz = FRAMESIZE_QVGA;
     for (const auto& k : kFrames) {
@@ -830,9 +830,12 @@ void loop() {
     poll_uart1_mixed();
     poll_backup_udp(now);
 
-    // Failsafe in on_demand mode: if no host UART activity for 30 s after boot, bring up Wi-Fi + OTA
-    if (wifi_mode == "on_demand" && !wifi_on && !host_seen && now >= kNoHostFailsafeMs && !ssid.isEmpty()) {
-        Serial.println("[s3cam] no UART host in 30s -> enabling failsafe Wi-Fi + OTA");
+    // Failsafe in on_demand mode: if no host UART activity for 30 s (at boot OR after
+    // host_seen if the host later stalls), bring up Wi-Fi + OTA so S3-CAM is never stranded.
+    const bool host_silent = (!host_seen && now >= kNoHostFailsafeMs) ||
+                             (host_seen && (now - last_host_rx_ms >= kNoHostFailsafeMs));
+    if (wifi_mode == "on_demand" && !wifi_on && host_silent && !ssid.isEmpty()) {
+        Serial.println("[s3cam] UART host silent 30s -> enabling failsafe Wi-Fi + OTA");
         wifi_start();
     }
 
@@ -846,7 +849,8 @@ void loop() {
         const bool up = (WiFi.status() == WL_CONNECTED);
         if (!up && !ota_in_progress && now - last_wifi_retry_ms >= 15000) {
             last_wifi_retry_ms = now;
-            WiFi.reconnect();
+            net_started = false;
+            WiFi.begin(ssid.c_str(), psk.c_str());
         }
         if (up && !net_started) {
             net_started = true;

@@ -8,6 +8,7 @@
 #include <esp_wifi.h>
 #include "mcu_env.h"
 #include "syslog.h"
+#include "wifis.h"
 
 namespace {
 
@@ -333,7 +334,7 @@ void camBridgeSetBackup(bool enable, const char *reason) {
         cam_uart.printf("\nBACKUP ON %s %u %u %u %u\n", agent_ip.toString().c_str(),
                         (unsigned)agent_port, (unsigned)lidar_port, (unsigned)dest_port, (unsigned)ctrl_port);
         cam_uart.flush();
-        WiFi.disconnect(true, false);
+        WiFi.disconnect(false, false);
         WiFi.mode(WIFI_OFF);
         Serial.printf("[cam_bridge] FAILOVER -> S3-CAM backup Wi-Fi (%s)\n", reason ? reason : "");
     } else {
@@ -343,6 +344,7 @@ void camBridgeSetBackup(bool enable, const char *reason) {
         WiFi.setSleep(false);
         esp_wifi_set_max_tx_power(60);
         WiFi.reconnect();
+        wifiForceReconnect();
         Serial.printf("[cam_bridge] FAILBACK -> Yahboom primary Wi-Fi (%s)\n", reason ? reason : "");
     }
 }

@@ -40,11 +40,15 @@ bool wifiWanted(void);
 // on its own. A no-op when the radio is not wanted or not associated (runWifis
 // is already rejoining then).
 void wifiRejoin(const char *why);
+// Schedule an immediate wifiMulti.run() on the next runWifis() tick (used after
+// bringing the STA radio back up from WIFI_OFF on failover failback).
+void wifiForceReconnect(void);
 #else
 #define initWifis()
 #define runWifis()
 #define wifiWanted() false
 #define wifiRejoin(why)
+#define wifiForceReconnect()
 #endif
 
 #endif
