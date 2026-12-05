@@ -140,15 +140,20 @@ MotorInterface *createMotor(int index)
     // different H-bridges on one axle is not a case worth carrying an extra
     // twenty bytes of env for, and nothing in the tree has ever done it.
     const char *driver = envGet("motor_driver", MOTOR_DRIVER_DEFAULT);
+    MotorInterface *m = nullptr;
     if (strcasecmp(driver, "generic1") == 0)
-        return new Generic1(freq, bits, invert, pwm, in_a, in_b);
-    if (strcasecmp(driver, "bts7960") == 0)
-        return new BTS7960(freq, bits, invert, pwm, in_a, in_b);
-    if (strcasecmp(driver, "esc") == 0)
-        return new ESC(freq, bits, invert, pwm, in_a, in_b);
-    if (strcasecmp(driver, "generic2") != 0 && index == 1)
-        Serial.printf("[hw] unknown motor_driver '%s' — using generic2\n", driver);
-    return new Generic2(freq, bits, invert, pwm, in_a, in_b);
+        m = new Generic1(freq, bits, invert, pwm, in_a, in_b);
+    else if (strcasecmp(driver, "bts7960") == 0)
+        m = new BTS7960(freq, bits, invert, pwm, in_a, in_b);
+    else if (strcasecmp(driver, "esc") == 0)
+        m = new ESC(freq, bits, invert, pwm, in_a, in_b);
+    else {
+        if (strcasecmp(driver, "generic2") != 0 && index == 1)
+            Serial.printf("[hw] unknown motor_driver '%s' — using generic2\n", driver);
+        m = new Generic2(freq, bits, invert, pwm, in_a, in_b);
+    }
+    m->begin();
+    return m;
 }
 
 PID *createPID(void)

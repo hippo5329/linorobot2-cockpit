@@ -28,6 +28,10 @@ class MotorInterface
         {
         }
 
+        // Configure pins and PWM and put the motor in neutral. Call from
+        // setup(), not from a constructor: on ESP32 (IDF 6 / espressif32 9.0.0)
+        // the LEDC driver can block, which crashes before FreeRTOS starts.
+        virtual void begin() = 0;
         virtual void brake() = 0;
         // The tool's `set m<n>_inv` (tools.cpp): the direction, live -- it is this one flag.
         void setInvert(bool on) { invert_ = on; }
