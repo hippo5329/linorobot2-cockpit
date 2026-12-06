@@ -159,7 +159,9 @@ jobs:
   image:
     name: Robot image (${{ matrix.distro }}) & Sim MCU SLAM/Nav2
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # A cold rolling image build + load + smoke test can exceed 45 min on
+    # hosted runners when the buildx cache is cold or evicted.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       # Run one buildx + Sim MCU SLAM/Nav2 container at a time so multiple
@@ -222,7 +224,9 @@ jobs:
           build-args: |
             ROS_DISTRO=${{ matrix.distro }}
             LINO_GIT_REV=${{ github.sha }}
-          cache-from: type=gha,scope=robot-${{ matrix.distro }}
+          cache-from: |
+            type=gha,scope=robot-ci-${{ matrix.distro }}
+            type=gha,scope=robot-${{ matrix.distro }}-amd64
           cache-to: type=gha,mode=max,scope=robot-ci-${{ matrix.distro }}
       - name: Sim MCU (firmware) + SLAM + Nav2 smoke test
         run: |
