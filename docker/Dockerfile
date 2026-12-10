@@ -270,8 +270,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Source fallback for slam_toolbox when apt does not publish ros-<distro>-slam-toolbox
-# (e.g. Rolling while upstream tf2_ros NodeInterfaces PR SteveMacenski/slam_toolbox#922
-# is pending). Built into /opt/slam_ws and chained under /opt/lino_ws.
+# (e.g. Rolling until the buildfarm publishes a binary after SteveMacenski/slam_toolbox#915).
+# Drop slam_toolbox_rviz_plugin before rosdep/colcon so the headless robot image
+# does not pull in RViz/Qt. Built into /opt/slam_ws and chained under /opt/lino_ws.
 RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
  && if [ -d "/opt/ros/${ROS_DISTRO}/share/slam_toolbox" ]; then \
         echo "[build] slam_toolbox came from apt; no source build needed"; \
@@ -281,8 +282,9 @@ RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
             git build-essential cmake python3-colcon-common-extensions python3-rosdep \
             libceres-dev libsuitesparse-dev libtbb-dev libboost-serialization-dev \
      && mkdir -p /opt/slam_ws/src \
-     && git clone --depth 1 -b fix/rolling-tf2-ros-node-interfaces \
-            https://github.com/hippo5329/slam_toolbox.git /opt/slam_ws/src/slam_toolbox \
+     && git clone --depth 1 -b ros2 \
+            https://github.com/SteveMacenski/slam_toolbox.git /opt/slam_ws/src/slam_toolbox \
+     && rm -rf /opt/slam_ws/src/slam_toolbox/slam_toolbox_rviz_plugin \
      && cd /opt/slam_ws \
      && (rosdep update --rosdistro ${ROS_DISTRO} 2>/dev/null || true) \
      && rosdep install --from-paths /opt/slam_ws/src --ignore-src -y --rosdistro ${ROS_DISTRO} \
