@@ -1374,6 +1374,11 @@ void setup()
     // of the env, so initMcuEnv() runs here -- it is safe now and was not during
     // static initialisation.
     initMcuEnv();
+    // A robot with real wheels must NEVER run any simulated sensor, battery,
+    // barometer, sonar, or LiDAR -- enforce real-only mode before any sensor init.
+    if (!sim_wheels) {
+        envSetRealOnly(true);
+    }
     // Before anything asks for a topic name or stamps a frame. The compiled-in
     // TOPIC_PREFIX stays the fallback for a board with a blank env.
     envPrefixInit(TOPIC_PREFIX "");
@@ -1424,13 +1429,21 @@ void setup()
     imu_present = (strcasecmp(imu_name, "none") != 0);
     mag_present = (strcasecmp(mag_name, "none") != 0);
 
-    if (imu_present)
+    if (imu_present) {
         imu = createIMU(imu_name);
-    else
+        if (!imu) {
+            imu_present = false;
+            Serial.println("[imu] real-only mode refused simulated IMU -- /imu/data disabled");
+        }
+    } else
         Serial.println("[imu] none: this robot has no IMU -- /imu/data is not published");
-    if (mag_present)
+    if (mag_present) {
         mag = createMAG(mag_name);
-    else
+        if (!mag) {
+            mag_present = false;
+            Serial.println("[mag] real-only mode refused simulated MAG -- /imu/mag disabled");
+        }
+    } else
         Serial.println("[mag] none: this robot has no magnetometer -- /imu/mag is not published");
     // Which driver was actually built, after the probe has had its say. The
     // simulated IMU has no gyro of its own, so the loop below takes yaw rate
@@ -1499,7 +1512,7 @@ void setup()
     // Simulation mode masks the sonar. `sim_ld19` is read directly rather than
     // waiting for sim_lidar_on below, because initRange() has to happen before
     // the LiDAR block and the answer is the same either way.
-    const bool sonar_simd = sim_wheels || envFlag("sim_ld19", SIM_LD19_DEFAULT);
+    const bool sonar_simd = !envRealOnly() && (sim_wheels || envFlag("sim_ld19", SIM_LD19_DEFAULT));
     initRange(!sonar_simd);
     // The 8x8 ToF, read here only when the config put it on this board's I2C bus
     // (tof_addr, mcu_env.py: 0 for none, for one on the robot computer's USB, and under
@@ -1576,7 +1589,7 @@ void setup()
             micro_ros_string_utilities_set(range_msg->header.frame_id, envPrefixed("sonar_link"));
     initLidar(); // after wifi connected
     initCamBridge();
-    sim_lidar_on = envFlag("sim_ld19", true);
+    sim_lidar_on = !envRealOnly() && !lidarForwardingActive() && envFlag("sim_ld19", SIM_LD19_DEFAULT);
     // The emulator is built only when simulation mode asks for it. As a static
     // object its 176 bytes sat in .bss on every board, real LiDAR or not; on
     // esp32_lyrical that segment is at its limit. Built once, never freed.
@@ -1648,8 +1661,8 @@ void setup()
     // cone when the emulator is running to raycast it. `sim_sonar` can turn
     // the simulated one off on a bench that does not want it; it cannot
     // conjure one without the emulator.
-    safety_stop_on = envFlag("safety_stop", false);
-    safety_stop_range = (float)atof(envGet("safety_stop_m", "0.25"));
+    safety_stop_on = envFlag("safety_stop", lidarForwardingActive());
+    safety_stop_range = (float)atof(envGet("safety_stop_m", "0.30"));
     {
         const double sd = atof(envGet("ori_sd", "0.01"));
         ori_var_mag = (sd > 0.0) ? sd * sd : 1.0e-4;
@@ -2428,18 +2441,27 @@ void moveBase()
     // the robot would be stuck against the obstacle with no way to back off.
     if (safety_stop_on)
     {
-        const float range = rangeAheadOrNegative();
+        const bool use_real_lidar = lidarForwardingActive();
+        const float range = use_real_lidar ? lidarFrontMinM(500) : rangeAheadOrNegative();
+        const float rear  = use_real_lidar ? lidarRearMinM(500)  : -1.0f;
         const bool blocked = (range >= 0.0f) && (range < safety_stop_range);
+        const bool rear_blocked = (rear >= 0.0f) && (rear < safety_stop_range);
         if (blocked && twist_msg.linear.x > 0.0)
         {
             twist_msg.linear.x = 0.0;
             twist_msg.linear.y = 0.0;
         }
-        if (blocked != safety_stopped)
+        if (rear_blocked && twist_msg.linear.x < 0.0)
         {
-            safety_stopped = blocked;
-            syslog(LOG_INFO, "%s safety stop %s at %.2f m %lu", __FUNCTION__,
-                   blocked ? "engaged" : "cleared", range, millis());
+            twist_msg.linear.x = 0.0;
+            twist_msg.linear.y = 0.0;
+        }
+        const bool any_blocked = blocked || rear_blocked;
+        if (any_blocked != safety_stopped)
+        {
+            safety_stopped = any_blocked;
+            syslog(LOG_INFO, "%s safety stop %s (front=%.2f m rear=%.2f m) %lu", __FUNCTION__,
+                   any_blocked ? "engaged" : "cleared", range, rear, millis());
         }
     }
 

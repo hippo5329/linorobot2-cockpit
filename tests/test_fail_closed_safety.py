@@ -118,3 +118,20 @@ def test_one_click_pipeline_has_no_blind_open_loop_spin_on_real_robot():
     assert idx != -1
     snippet = src[idx:idx + 600]
     assert "drive_cmd(" not in snippet
+
+
+def test_firmware_sim_ld19_disabled_on_real_robot():
+    main_path = os.path.join(os.path.dirname(SCRIPTS), "firmware", "src", "main.cpp")
+    src = open(main_path, encoding="utf-8").read()
+    assert 'envFlag("sim_ld19", true)' not in src
+    assert "if (!sim_wheels) {\n        envSetRealOnly(true);\n    }" in src
+    assert '!envRealOnly() && !lidarForwardingActive() && envFlag("sim_ld19", SIM_LD19_DEFAULT)' in src
+    assert 'range_sim = sim_lidar_on && envFlag("sim_sonar", true);' in src
+
+
+def test_firmware_real_lidar_safety_stop_wired():
+    main_path = os.path.join(os.path.dirname(SCRIPTS), "firmware", "src", "main.cpp")
+    src = open(main_path, encoding="utf-8").read()
+    assert "lidarFrontMinM(500)" in src
+    assert "lidarRearMinM(500)" in src
+    assert 'envFlag("safety_stop", lidarForwardingActive())' in src
