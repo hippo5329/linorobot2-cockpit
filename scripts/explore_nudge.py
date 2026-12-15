@@ -37,6 +37,29 @@ from rclpy.node import Node
 
 BACK_SLACK = 0.01   # m: "back" within this of the distance "out" drove is home
 SLAM_TRAVEL = 0.5   # m: slam_toolbox's minimum_travel_distance -- less adds no scan
+SCAN_STALE_S = 0.5  # s: fail-closed if no fresh /scan arrived within this window
+MIN_VALID_SHARE = 0.25  # 360-deg scans (>=180 beams) need >=25% valid returns; else blind
+MIN_VALID_NARROW = 10   # narrower sensors (depth camera) need >=10 valid returns
+
+
+def _scan_blind_reason(msg, age_s: float) -> str:
+    """Return a non-empty reason if the scan cannot safely guard motion, else ''."""
+    if msg is None:
+        return "no /scan received"
+    if age_s > SCAN_STALE_S:
+        return f"/scan stale ({age_s:.2f} s > {SCAN_STALE_S:.2f} s)"
+    total = len(msg.ranges)
+    if total == 0:
+        return "/scan has 0 beams"
+    valid = sum(
+        1 for r in msg.ranges
+        if (math.isfinite(r) and msg.range_min < r < msg.range_max) or math.isinf(r) and r > 0
+    )
+    if total >= 180 and valid < total * MIN_VALID_SHARE:
+        return f"/scan degraded ({valid}/{total} valid < {MIN_VALID_SHARE:.0%})"
+    if total < 180 and valid < min(MIN_VALID_NARROW, total):
+        return f"/scan degraded ({valid}/{total} valid)"
+    return ""
 
 
 def main():
@@ -63,24 +86,44 @@ def main():
 
     node.create_subscription(Odometry, "odom", on_odom, 10)
 
-    scan = {"m": None, "laser": None}
+    scan = {"m": None, "t": 0.0, "laser": None, "warned": ""}
     if args.guard is not None:
         from rclpy.qos import qos_profile_sensor_data
         from sensor_msgs.msg import LaserScan
         import scan_match
-        node.create_subscription(LaserScan, "scan", lambda m: scan.__setitem__("m", m),
-                                 qos_profile_sensor_data)
+        def _on_scan(m):
+            scan["m"] = m
+            scan["t"] = time.time()
+        node.create_subscription(LaserScan, "scan", _on_scan, qos_profile_sensor_data)
 
     def clear_ahead(direction):
-        """Free distance (m) from the robot's edge to the first return in its corridor."""
-        if scan["m"] is None:
-            return 0.0                      # no scan, no room: a guarded leg does not move
+        """Free distance (m) from the robot's edge to the first return in its corridor.
+        Fail-closed: missing, stale, sparse/degraded, or uncovered travel corridor => 0.0."""
+        m = scan["m"]
+        why = _scan_blind_reason(m, time.time() - scan["t"] if m is not None else float("inf"))
+        if why:
+            if why != scan["warned"]:
+                print(f"  ⚠️ NUDGE: refusing to move blind ({why})", flush=True)
+                scan["warned"] = why
+            return 0.0
+        scan["warned"] = ""
         if scan["laser"] is None:
-            scan["laser"] = scan_match.laser_pose(node, scan["m"].header.frame_id) \
+            scan["laser"] = scan_match.laser_pose(node, m.header.frame_id) \
                 or (0.0, 0.0, 0.0)
-        pts = scan_match.scan_points(scan_match.scan_dict(scan["m"]), laser=scan["laser"])
+        pts = scan_match.scan_points(scan_match.scan_dict(m), laser=scan["laser"])
         ahead = [px * direction for px, py in pts if px * direction > 0 and abs(py) <= args.radius]
-        return (min(ahead) - args.radius) if ahead else float("inf")
+        if ahead:
+            return min(ahead) - args.radius
+        # No finite return in the corridor: only treat as clear if explicit +inf rays
+        # actually observed the travel arc beyond range_max; NaN/dropped beams fail closed.
+        lx, ly, lyaw = scan["laser"]
+        inf_in_corridor = 0
+        for i, r in enumerate(m.ranges):
+            if math.isinf(r) and r > 0:
+                ang = m.angle_min + i * m.angle_increment + lyaw
+                if math.cos(ang) * direction > 0.7:
+                    inf_in_corridor += 1
+        return float("inf") if inf_in_corridor >= 3 else 0.0
 
     def send(vx, wz):
         t = Twist()
@@ -118,11 +161,18 @@ def main():
             if done(gone(), turned):
                 send(0.0, 0.0)
                 return True
-            if args.guard is not None and vx and clear_ahead(1.0 if vx > 0 else -1.0) <= args.guard:
-                send(0.0, 0.0)
-                print(f"  NUDGE: {gone():.2f} m and the path is "
-                      f"closing ({args.guard:.2f} m guard): this leg ends here")
-                return True
+            if args.guard is not None:
+                m = scan["m"]
+                blind_why = _scan_blind_reason(m, time.time() - scan["t"] if m is not None else float("inf"))
+                if blind_why:
+                    send(0.0, 0.0)
+                    print(f"  ⚠️ NUDGE: stopping '{name}' — refusing to move blind ({blind_why})", flush=True)
+                    return False
+                if vx and clear_ahead(1.0 if vx > 0 else -1.0) <= args.guard:
+                    send(0.0, 0.0)
+                    print(f"  NUDGE: {gone():.2f} m and the path is "
+                          f"closing ({args.guard:.2f} m guard): this leg ends here")
+                    return True
             send(vx, wz)
         send(0.0, 0.0)
         return False
@@ -137,13 +187,27 @@ def main():
 
     def look():
         """A full turn on the spot; the heading (odom yaw) with the most free corridor.
-        The start heading wins whenever it has room for the whole "out" leg."""
+        The start heading wins whenever it has room for the whole "out" leg.
+        Refuses to spin if /scan is missing, stale, or degraded."""
         want = args.distance + args.guard
+        # Wait briefly for a fresh scan before judging
+        t_wait = time.time() + 2.0
+        while scan["m"] is None and time.time() < t_wait:
+            rclpy.spin_once(node, timeout_sec=0.05)
+        blind_why = _scan_blind_reason(scan["m"], time.time() - scan["t"] if scan["m"] is not None else float("inf"))
+        if blind_why:
+            print(f"  ⚠️ NUDGE: refusing to look/spin blind ({blind_why})", flush=True)
+            return st["yaw"], 0.0, False
         here = clear_ahead(1.0)
         if here >= want:
             return st["yaw"], here, False
         best, last, turned, t0 = (here, st["yaw"]), st["yaw"], 0.0, time.time()
         while turned < 2 * math.pi and time.time() - t0 < args.leg_timeout:
+            blind_why = _scan_blind_reason(scan["m"], time.time() - scan["t"] if scan["m"] is not None else float("inf"))
+            if blind_why:
+                send(0.0, 0.0)
+                print(f"  ⚠️ NUDGE: look aborted — scan lost ({blind_why})", flush=True)
+                return st["yaw"], 0.0, False
             send(0.0, args.yaw_rate)
             rclpy.spin_once(node, timeout_sec=0.05)
             turned += abs(math.remainder(st["yaw"] - last, 2 * math.pi))

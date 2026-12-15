@@ -544,8 +544,13 @@ class Robot:
     def _stale_now(self, guarded: bool) -> str:
         if self.odom_age() > ODOM_STALE_S:
             return f"odometry stopped: the last /odom is {self.odom_age():.1f} s old"
-        if guarded and self.scan_age() > SCAN_STALE_S:
-            return f"scan stopped: the last scan is {self.scan_age():.1f} s old"
+        if guarded:
+            if self.scan_age() > SCAN_STALE_S:
+                return f"scan stopped: the last {self.topic} is {self.scan_age():.1f} s old"
+            if hasattr(self, "scan"):
+                why = scan_match.scan_health_fault(self.scan, self.scan_age(), max_age=SCAN_STALE_S)
+                if why:
+                    return f"scan fault: {why}"
         return ""
 
     def stale(self, guarded: bool) -> str:
@@ -568,10 +573,13 @@ class Robot:
 
     def blocked(self, direction: float, radius: float) -> float:
         """The nearest return in the robot's corridor in the direction of travel, when it is
-        inside the stop margin of the circle; 0 when the way is open."""
+        inside the stop margin of the circle; 0 when the way is open. Fail-closed on missing
+        or empty scan."""
         if self.scan is None:
-            return 0.0
+            return 0.01
         P = self.scan_points()
+        if len(P) == 0:
+            return 0.01
         ahead = P[(np.sign(P[:, 0]) == np.sign(direction)) & (np.abs(P[:, 1]) < radius)]
         if len(ahead) and np.min(np.abs(ahead[:, 0])) < radius + STOP_MARGIN_M:
             return float(np.min(np.abs(ahead[:, 0])))
@@ -876,6 +884,13 @@ def first_look(a, r: Robot):
     if P is None:
         print(f"CLEARANCE FAIL: no scan on {r.topic}")
         return None, blind, None, 2
+    why_scan = (
+        scan_match.scan_health_fault(r.scan, r.scan_age(), max_age=SCAN_STALE_S)
+        if hasattr(r, "scan") else ""
+    )
+    if why_scan or len(P) == 0:
+        print(f"CLEARANCE FAIL: {why_scan or 'no valid LiDAR points (blind)'}")
+        return None, blind, None, 2
     r.mount()
     warn_self_returns(r, blind)
     if not (blind and a.look_around):
@@ -1169,10 +1184,13 @@ def guard_points(P, home, pose, blind, body: float = scan_match.BODY_M) -> "np.n
 
 def path_blocked(P, vx: float, vy: float, radius: float) -> float:
     """The nearest return in the robot's corridor along (vx, vy), when it is inside the stop
-    margin of its circle; 0 when the way is open or the robot is not translating."""
+    margin of its circle; 0 when the way is open or the robot is not translating.
+    Fail-closed: an empty point cloud while translating is treated as blocked (0.01)."""
     v = math.hypot(vx, vy)
-    if v == 0 or len(P) == 0:
+    if v == 0:
         return 0.0
+    if len(P) == 0:
+        return 0.01
     ux, uy = vx / v, vy / v
     along = P[:, 0] * ux + P[:, 1] * uy
     across = np.abs(P[:, 1] * ux - P[:, 0] * uy)

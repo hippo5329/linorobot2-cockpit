@@ -142,37 +142,41 @@ void pauseLidar(void)
   paused = true;
 }
 
-size_t len = 0;
-void rx_callback(void)
+static IPAddress lidar_server_ip;
+static uint16_t  lidar_server_port = LIDAR_PORT_DEFAULT;
+
+// Dedicated FreeRTOS task drains the LiDAR UART and sends UDP datagrams off the
+// UART event task. Calling lwIP udp.endPacket() inside comm.onReceive() starved
+// the UART RX FIFO on ESP32 core 3, desyncing LD19 frames down to 7-10/456 valid
+// beams per revolution (reproduced on TS100 GenDrv 2026-12-15).
+static void lidar_udp_task(void *arg)
 {
-  size_t cc = comm.read(buf + len, BUFSIZE - len);
-  // syslog(LOG_INFO, "%s recv %d", __FUNCTION__, cc);
-  // No radio, no forwarding: beginPacket() below calls into lwIP, which has no
-  // tcpip thread until the Wi-Fi stack starts one, and this runs from the UART
-  // receive callback the moment a LiDAR is wired up. Keep draining the UART --
-  // dropping the bytes is right, blocking the callback is not. The radio can
-  // arrive after setup() now that initWifis() no longer waits for it.
-  if (!forwarding || paused) {
-    len = 0;
-    return;
-  }
-  if (camBridgeBackupActive()) {
-    if ((len += cc) && (len > 128)) {
-      camBridgeSendLidar(buf, len);
-      len = 0;
+  (void)arg;
+  size_t len = 0;
+  for (;;) {
+    int avail = comm.available();
+    if (avail > 0) {
+      size_t want = BUFSIZE - len;
+      if ((size_t)avail < want) want = (size_t)avail;
+      size_t cc = comm.read(buf + len, want);
+      if (!forwarding || paused) {
+        len = 0;
+        continue;
+      }
+      len += cc;
+      if (len >= 128) {
+        if (camBridgeBackupActive()) {
+          camBridgeSendLidar(buf, len);
+        } else if (WiFi.status() == WL_CONNECTED) {
+          udp.beginPacket(lidar_server_ip, lidar_server_port);
+          udp.write(buf, len);
+          udp.endPacket();
+        }
+        len = 0;
+      }
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(2));
     }
-    return;
-  }
-  if (WiFi.status() != WL_CONNECTED) {
-    len = 0;
-    return;
-  }
-  // send larger UDP packet
-  if ((len += cc) && (len > 128)) {
-      udp.beginPacket(LIDAR_SERVER, LIDAR_PORT);
-      udp.write(buf, len);
-      udp.endPacket();
-      len = 0;
   }
 }
 
@@ -239,13 +243,16 @@ void initLidar(void) {
     return;
   }
 
+  lidar_server_ip = LIDAR_SERVER;
+  lidar_server_port = LIDAR_PORT;
   pinMode(lidar_rx, INPUT);
   comm.setRxBufferSize(LIDAR_RX_BUFFER_SIZE);
   comm.onReceiveError(rx_err_callback);
-  comm.onReceive(rx_callback);
   const int lidar_tx = envInt("lidar_tx", -1);
   comm.begin(envU32("lidar_baud", LIDAR_BAUDRATE), SERIAL_8N1, lidar_rx, lidar_tx);
-  Serial.printf("[lidar] forwarding a real LiDAR from GPIO %d to the UDP server\n", lidar_rx);
+  xTaskCreate(lidar_udp_task, "lidar_udp", 4096, NULL, 2, NULL);
+  Serial.printf("[lidar] forwarding a real LiDAR from GPIO %d to %s:%u (task)\n",
+                lidar_rx, lidar_server_ip.toString().c_str(), (unsigned)lidar_server_port);
   lidar_init_len = (lidar_tx >= 0) ? parseHex(envGet("lidar_init", ""), lidar_init_bytes, sizeof(lidar_init_bytes)) : 0;
   if (lidar_init_len)
   {

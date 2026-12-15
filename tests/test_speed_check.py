@@ -267,8 +267,11 @@ def test_a_spin_stops_for_something_inside_its_circle():
 
 
 def test_a_step_stops_when_the_scan_does():
-    assert "scan stopped" in sc.step_fault(np.zeros((0, 2)), 0.2, 0.0, 0.0, 0.31, 0.8)
-    assert sc.step_fault(np.zeros((0, 2)), 0.2, 0.0, 0.0, 0.31, 0.2) == ""
+    far = np.array([[2.0, 0.0]])
+    assert "scan stopped" in sc.step_fault(far, 0.2, 0.0, 0.0, 0.31, 0.8)
+    assert sc.step_fault(far, 0.2, 0.0, 0.0, 0.31, 0.2) == ""
+    # Fail-closed: empty scan points must never be treated as clear space.
+    assert "blind" in sc.step_fault(np.zeros((0, 2)), 0.2, 0.0, 0.0, 0.31, 0.2)
 
 
 # ---- a negative ratio is a fault, never a scale ----

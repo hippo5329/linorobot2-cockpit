@@ -3351,16 +3351,15 @@ def main():
                     # puts the fault above the base.
         else:
             # Nav2 skipped (--no-nav2, or no scan source) while SLAM runs: a spin on
-            # the spot maps what the robot can see. This `else` closes the step-6
-            # chain. It once hung off `if args.drive_test:` instead, so every run
-            # WITHOUT the drive suite spun the base -- and on 2026-10-07 a real
-            # robot's wheels turned on a `--topics-only --no-drive-test` check, the
-            # one run that must command no motion (tests/test_topics_only_does_not_move.py).
-            print("\n[6/6] [EXPLORE] Nav2 skipped (per argument or no LiDAR). Simulating a mapping rotation...")
-            drive = launch_bg(drive_cmd, log_tag="drive", distro=args.distro)
-            bg_processes.append(drive)
-            time.sleep(args.explore_sec)
-            stop_bg(drive)
+            # the spot maps what the robot can see. Never spin a real robot open-loop.
+            if is_real:
+                print("\n[6/6] [EXPLORE] Nav2 skipped: refusing open-loop mapping spin on a real robot.")
+            else:
+                print("\n[6/6] [EXPLORE] Nav2 skipped (per argument or no LiDAR). Simulating a mapping rotation...")
+                drive = launch_bg(drive_cmd, log_tag="drive", distro=args.distro)
+                bg_processes.append(drive)
+                time.sleep(args.explore_sec)
+                stop_bg(drive)
         if args.drive_test:
             # Rates prove the board TALKS; only driving proves it MOVES, and moves
             # the way it was told -- the SimEncoder invert and the PID windup each
@@ -3424,11 +3423,6 @@ def main():
             else:
                 print(f"  ⚠️ Drive suite returned {drive_res.returncode} — see the verdict above.")
                 failures.append(f"Drive suite: exit {drive_res.returncode}")
-
-                drive = launch_bg(drive_cmd, log_tag="drive", distro=args.distro)
-                bg_processes.append(drive)
-                time.sleep(args.explore_sec)
-                stop_bg(drive)
 
         if args.topics_only:
             print("\n[MAP] Skipped per --topics-only: no SLAM ran, so there is no map.")

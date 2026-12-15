@@ -138,12 +138,18 @@ def room_need(radius: float, need: float = 0.0) -> float:
     return max(float(need or 0.0), float(radius) + REACH_M)
 
 
-def step_fault(P, vx: float, vy: float, wz: float, radius: float, scan_age: float) -> str:
+def step_fault(P, vx: float, vy: float, wz: float, radius: float, scan_age: float, scan=None) -> str:
     """Why a step must stop now, or '': a return in the corridor ahead (translating), inside
-    the circle a spin sweeps (turning), or a scan too old to say."""
+    the circle a spin sweeps (turning), a degraded/empty scan, or a scan too old to say."""
     import clearance
     if scan_age > SCAN_STALE_S:
         return f"the scan stopped ({scan_age:.1f} s since the last one)"
+    if scan is not None:
+        why = scan_match.scan_health_fault(scan, scan_age, max_age=SCAN_STALE_S)
+        if why:
+            return f"scan fault: {why}"
+    if (vx or vy or wz) and len(P) == 0:
+        return "no valid LiDAR points (blind)"
     near = clearance.path_blocked(P, vx, vy, radius)
     if near:
         return f"a return {near:.2f} m in the way"
@@ -347,8 +353,9 @@ def run(a, params: dict) -> int:
         end = time.time() + secs
         while time.time() < end:
             if vx or vy or wz:
-                P = scan_match.scan_points(scans[-1], laser, body=body) if scans else np.zeros((0, 2))
-                why = step_fault(P, vx, vy, wz, radius, time.monotonic() - last_scan[0])
+                last = scans[-1] if scans else None
+                P = scan_match.scan_points(last, laser, body=body) if last is not None else np.zeros((0, 2))
+                why = step_fault(P, vx, vy, wz, radius, time.monotonic() - last_scan[0], scan=last)
                 if why:
                     send(0.0, 0.0)
                     raise StepStopped(why)
@@ -371,7 +378,11 @@ def run(a, params: dict) -> int:
         # The room first: the robot's circle plus the steps' reach, all round.
         need = room_need(radius, a.need)
         still = scans[-5:]
+        why_scan = scan_match.scan_health_fault(still[-1], time.monotonic() - last_scan[0], max_age=SCAN_STALE_S)
         P = scan_match.median_points(still, laser, body=body)
+        if why_scan or len(P) == 0:
+            print(f"SPEED_CHECK REFUSED: {why_scan or 'no valid LiDAR points (blind)'} -- Nothing moved.")
+            return 2
         near = clearance.nearest(P)
         q = clearance.quadrants(P)
         fmt = lambda v: "none" if v == math.inf else f"{v:.2f} m"   # noqa: E731

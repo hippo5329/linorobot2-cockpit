@@ -190,12 +190,29 @@ def _imu_range(msg):
     return True, f"|quat|={n:.3f}, specific force |f|={m:.2f} m/s^2"
 
 
+def _scan_range(msg):
+    """Reject a degraded/sparse 360-deg LiDAR scan (e.g. UART FIFO starvation leaving 7/456 beams)."""
+    total = len(msg.ranges)
+    if total == 0:
+        return False, "0 beams"
+    valid = sum(
+        1 for r in msg.ranges
+        if (math.isfinite(r) and msg.range_min < r < msg.range_max) or (math.isinf(r) and r > 0)
+    )
+    if total >= 180 and valid < total * 0.25:
+        return False, f"degraded scan: {valid}/{total} valid beams (< 25%)"
+    if total < 180 and valid < min(10, total):
+        return False, f"degraded scan: {valid}/{total} valid beams"
+    return True, f"{valid}/{total} valid beams"
+
+
 RANGE_CHECKS = {
     "/imu/mag": _mag_range,
     "/pressure": _pressure_range,
     "/temperature": _temperature_range,
     "/battery": _battery_range,
     "/imu/data": _imu_range,
+    "/scan": _scan_range,
 }
 
 
@@ -549,9 +566,10 @@ def main():
 
         # On a real base the IMU is a physical chip, so its numbers have to be
         # possible as well as punctual. A dead IMU publishes zeros at a perfect
-        # rate and passed everything above.
+        # rate and passed everything above. For /scan, always reject degraded
+        # scans (e.g. 7/456 valid beams) so no blind robot ever moves.
         range_note = None
-        if check_ranges and topic in RANGE_CHECKS:
+        if (check_ranges or topic == "/scan") and topic in RANGE_CHECKS:
             in_range, range_note = RANGE_CHECKS[topic](sample)
             if not in_range:
                 passed = False

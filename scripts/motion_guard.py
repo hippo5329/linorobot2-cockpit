@@ -94,6 +94,25 @@ ROBOT_SPOT_M = 0.25
 # taken for the outline; the goal's own check against /map still stands.
 OUTLINE_MIN_SPAN_DEG = 180.0
 BATTERY_WINDOW_S = 3.0     # the battery is judged on the median of this long, not the last sample
+SCAN_MIN_VALID_SHARE = 0.25   # 360-deg LiDAR (>=180 beams) below 25% valid returns is blind
+SCAN_MIN_VALID_BEAMS = 180    # beam count threshold for 360-deg coverage check
+
+
+def scan_coverage_fault(valid_shares: list, total_beams: int, now: float,
+                        depth: bool = False, window: float = SCAN_WINDOW_S) -> str:
+    """Fail-closed when a 360-deg LiDAR delivers mostly NaN/dropped beams (e.g. 7/456)."""
+    if depth or total_beams < SCAN_MIN_VALID_BEAMS:
+        return ""
+    recent = [v for t, v in valid_shares if now - t <= window]
+    if not recent:
+        return ""
+    recent.sort()
+    med = recent[len(recent) // 2]
+    if med < SCAN_MIN_VALID_SHARE:
+        approx = int(round(med * total_beams))
+        return (f"/scan degraded: only ~{approx}/{total_beams} valid returns "
+                f"({med:.0%} < {SCAN_MIN_VALID_SHARE:.0%}) -- refusing to move blind")
+    return ""
 # action_msgs/GoalStatus: a goal the action server has taken and may be driving
 GOAL_ACCEPTED, GOAL_EXECUTING = 1, 2
 
@@ -335,11 +354,22 @@ def main(argv=None) -> int:
     node = Node("motion_guard", namespace=a.ns or None)
     tf_buf = tf2_ros.Buffer()
     tf2_ros.TransformListener(tf_buf, node)
-    st = {"stamps": [], "outline_pts": [], "outline": [], "scans_in": 0, "tripped": ""}
+    st = {"stamps": [], "valid_shares": [], "total_beams": 0,
+          "outline_pts": [], "outline": [], "scans_in": 0, "tripped": ""}
 
     def on_scan(m):
-        st["stamps"].append(time.time())
+        now_s = time.time()
+        st["stamps"].append(now_s)
         st["stamps"] = st["stamps"][-200:]
+        total = len(m.ranges)
+        if total > 0:
+            st["total_beams"] = total
+            valid = sum(
+                1 for r in m.ranges
+                if (math.isfinite(r) and m.range_min < r < m.range_max) or (math.isinf(r) and r > 0)
+            )
+            st["valid_shares"].append((now_s, valid / total))
+            st["valid_shares"] = st["valid_shares"][-200:]
         if a.room_bound and st["scans_in"] < OUTLINE_SCANS:
             why = outline_unjudged(m.angle_max - m.angle_min)
             if why:
@@ -441,6 +471,7 @@ def main(argv=None) -> int:
             "its percentage is NaN and the config has no battery min_v/max_v to read the voltage by")
             + "; nothing stops the robot on a low pack", flush=True)
     why = (scan_fault(st["stamps"], now, hz, started, stale_s, model_hz, depth)
+           or scan_coverage_fault(st["valid_shares"], st["total_beams"], now, depth)
            or ("" if hz else "no /scan rate to judge by")
            or battery_fault(frac, a.battery_min_start))
     if why:
@@ -459,6 +490,7 @@ def main(argv=None) -> int:
             now = time.time()
             if not tripped:
                 tripped = (scan_fault(st["stamps"], now, hz, started, stale_s, model_hz, depth)
+                           or scan_coverage_fault(st["valid_shares"], st["total_beams"], now, depth)
                            or battery_fault(battery.fraction(now), a.battery_min))
                 if not tripped and a.room_bound and st["outline"]:
                     try:

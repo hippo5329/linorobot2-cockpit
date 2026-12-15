@@ -27,6 +27,42 @@ import numpy as np
 
 BODY_M = 0.20       # returns nearer the centre than this are the robot's own chassis
 RANGE_MAX_M = 8.0   # beyond this an LD19-class return is too sparse to match
+SCAN_STALE_S = 0.5          # fail-closed if no fresh /scan arrived within this window
+SCAN_MIN_VALID_SHARE = 0.25 # 360-deg scans (>=180 beams) need >=25% valid returns; else blind
+SCAN_MIN_VALID_NARROW = 10  # narrower sensors (depth camera) need >=10 valid returns
+
+
+def scan_health_fault(scan, age_s: float = 0.0, max_age: float = SCAN_STALE_S,
+                      min_valid_share: float = SCAN_MIN_VALID_SHARE,
+                      min_valid_narrow: int = SCAN_MIN_VALID_NARROW) -> str:
+    """Return a non-empty fault string if `scan` (LaserScan msg or scan_dict) cannot safely
+    guard motion (missing, stale, empty, or degraded/sparse), else ''."""
+    if scan is None:
+        return "no /scan received"
+    if age_s > max_age:
+        return f"/scan stale ({age_s:.2f} s > {max_age:.2f} s)"
+    if isinstance(scan, dict):
+        ranges = scan.get("ranges")
+        rmin = float(scan.get("range_min", 0.0))
+        rmax = float(scan.get("range_max", float("inf")))
+    else:
+        ranges = getattr(scan, "ranges", None)
+        rmin = float(getattr(scan, "range_min", 0.0))
+        rmax = float(getattr(scan, "range_max", float("inf")))
+    if ranges is None:
+        return "/scan has no ranges"
+    total = len(ranges)
+    if total == 0:
+        return "/scan has 0 beams"
+    valid = sum(
+        1 for r in ranges
+        if r is not None and ((math.isfinite(r) and rmin < r < rmax) or (math.isinf(r) and r > 0))
+    )
+    if total >= 180 and valid < total * min_valid_share:
+        return f"/scan degraded ({valid}/{total} valid < {min_valid_share:.0%})"
+    if total < 180 and valid < min(min_valid_narrow, total):
+        return f"/scan degraded ({valid}/{total} valid)"
+    return ""
 
 
 def wrap(a: float) -> float:

@@ -286,6 +286,7 @@ def run_dock_controller(args) -> int:
             self.ref_imu_yaw = ref_imu_yaw
             self.pub = self.create_publisher(Twist, "/cmd_vel", 10)
             self.latest_scan = None
+            self.scan_t = 0.0
             self.scan_seq = 0
             self.bat_hist = []
             self.roll = 0.0
@@ -297,7 +298,32 @@ def run_dock_controller(args) -> int:
 
         def _on_scan(self, msg):
             self.latest_scan = msg
+            self.scan_t = time.monotonic()
             self.scan_seq += 1
+
+        def obstacle_fault(self, vx: float, vy: float, radius: float = 0.20, margin: float = 0.12) -> str:
+            """Fail-closed LiDAR corridor guard for open-loop pulses and undocking."""
+            import os as _os
+            if _os.path.dirname(_os.path.abspath(__file__)) not in sys.path:
+                sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+            import scan_match as _sm
+            age = time.monotonic() - self.scan_t if self.latest_scan is not None else float("inf")
+            why = _sm.scan_health_fault(self.latest_scan, age)
+            if why:
+                return f"scan_fault({why})"
+            v = math.hypot(vx, vy)
+            if v == 0.0:
+                return ""
+            ux, uy = vx / v, vy / v
+            pts = self.scan_to_pts(self.latest_scan)
+            if not pts:
+                return "scan_fault(0_pts)"
+            for px, py in pts:
+                along = px * ux + py * uy
+                across = abs(py * ux - px * uy)
+                if 0.0 < along < radius + margin and across < radius:
+                    return f"obstacle({along:.2f}m)"
+            return ""
 
         def _on_imu(self, msg):
             r, p, y = quat_to_rpy(msg.orientation)
@@ -407,6 +433,10 @@ def run_dock_controller(args) -> int:
                 if abs(self.roll) > tilt_limit or abs(self.pitch) > tilt_limit:
                     reason = f"tilt(r={self.roll:.1f},p={self.pitch:.1f})"
                     break
+                obs = self.obstacle_fault(vx, vy)
+                if obs:
+                    reason = obs
+                    break
                 tw = Twist()
                 tw.linear.x = float(vx)
                 tw.linear.y = float(vy)
@@ -502,6 +532,10 @@ def run_dock_controller(args) -> int:
             while time.time() - t0 < dur:
                 rclpy.spin_once(ctrl, timeout_sec=0.02)
                 if abs(ctrl.roll) > args.tilt_limit + 0.5 or abs(ctrl.pitch) > args.tilt_limit + 0.5:
+                    break
+                obs = ctrl.obstacle_fault(0.20, 0.0)
+                if obs:
+                    print(f"UNDOCK STOPPED: {obs}", flush=True)
                     break
                 yerr = wrap_rad(math.radians(ctrl.yaw - yaw_hold))
                 tw = Twist()

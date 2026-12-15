@@ -363,10 +363,11 @@ def main() -> int:
 
     # The LiDAR reference: while `rec` is set, a scan every LIDAR_EVERY_S is kept with the
     # odom pose seen when it arrived, so both measure the same intervals.
-    lid = {"on": use_lidar, "rec": None, "last": None, "next": 0.0, "laser": None,
+    lid = {"on": use_lidar, "rec": None, "last": None, "t": 0.0, "next": 0.0, "laser": None,
            "comps": []}
     if use_lidar:
         import scan_match
+        import clearance as _clearance
         from sensor_msgs.msg import LaserScan
         scan_topic = _scan_topic(node, prefix)
 
@@ -374,6 +375,7 @@ def main() -> int:
             # Kept raw with the odom pose of the moment; converted after the window, so
             # the callback stays cheap and never spins (the laser's TF lookup does).
             lid["last"] = m
+            lid["t"] = time.monotonic()
             if lid["rec"] is None or time.time() < lid["next"] or seen["th"] is None:
                 return
             lid["next"] = time.time() + LIDAR_EVERY_S
@@ -397,7 +399,28 @@ def main() -> int:
         node.create_subscription(LaserScan, scan_topic, _scan, qos_profile_sensor_data)
         print(f"[drive_suite] LiDAR reference on {scan_topic}", flush=True)
 
-    def command(lin: float, ang: float, secs: float, lat: float = 0.0) -> None:
+    def _live_guard_fault(lin: float, ang: float, lat: float) -> str:
+        """Fail-closed live LiDAR guard while a --guard manoeuvre is running."""
+        if guard is None or not (lin or lat or ang):
+            return ""
+        age = time.monotonic() - lid["t"] if lid["last"] is not None else float("inf")
+        why = scan_match.scan_health_fault(lid["last"], age)
+        if why:
+            return why
+        if lid["laser"] is None:
+            lid["laser"] = scan_match.laser_pose(node, lid["last"].header.frame_id) or (0.0, 0.0, 0.0)
+        pts = scan_match.scan_points(scan_match.scan_dict(lid["last"]), laser=lid["laser"])
+        if len(pts) == 0:
+            return "no valid LiDAR points (blind)"
+        if lin or lat:
+            near = _clearance.path_blocked(pts, lin, lat, ROBOT_R)
+            if near:
+                return f"obstacle {near:.2f} m in travel corridor"
+        if ang and _clearance.nearest(pts) < ROBOT_R + _clearance.SPIN_MARGIN_M:
+            return f"obstacle {_clearance.nearest(pts):.2f} m inside spin circle"
+        return ""
+
+    def command(lin: float, ang: float, secs: float, lat: float = 0.0) -> str:
         m = T()
         if stamped:
             m.twist.linear.x = lin
@@ -409,6 +432,15 @@ def main() -> int:
             m.angular.z = ang
         t0 = time.time()
         while time.time() - t0 < secs:
+            fault = _live_guard_fault(lin, ang, lat)
+            if fault:
+                z = T()
+                for _ in range(5):
+                    if stamped:
+                        z.header.stamp = node.get_clock().now().to_msg()
+                    pub.publish(z)
+                    time.sleep(0.02)
+                return fault
             if stamped:
                 m.header.stamp = node.get_clock().now().to_msg()
             pub.publish(m)
@@ -421,13 +453,16 @@ def main() -> int:
             due = time.time() + 0.05
             while time.time() < due:
                 rclpy.spin_once(node, timeout_sec=max(0.0, due - time.time()))
+        return ""
 
     def run(label: str, lin: float, ang: float, secs: float = 5.0,
             lat: float = 0.0):
         command(0.0, 0.0, 2.5)
         if guard is not None:
-            if lid["last"] is None:
-                print("%-12s SKIPPED: no scan to check the room by (--guard)" % label, flush=True)
+            age = time.monotonic() - lid["t"] if lid["last"] is not None else float("inf")
+            why = scan_match.scan_health_fault(lid["last"], age)
+            if why:
+                print("%-12s SKIPPED: %s (--guard)" % (label, why), flush=True)
                 return None
             if lid["laser"] is None:
                 lid["laser"] = scan_match.laser_pose(node, lid["last"].header.frame_id) \
@@ -446,7 +481,10 @@ def main() -> int:
             lid["rec"], lid["next"] = [], 0.0
             if lid["last"] is not None and seen["th"] is not None:   # standing still, before the command
                 lid["rec"].append((lid["last"], seen["x"], seen["y"], seen["th"]))
-        command(lin, ang, secs, lat)
+        stopped_by = command(lin, ang, secs, lat)
+        if stopped_by:
+            print("%-12s STOPPED MID-MOVE: %s (--guard)" % (label, stopped_by), flush=True)
+            return None
         lidar_col, lidar_ok = "", True
         if lid["on"]:
             # On through the stop: the base coasts, and odom and LiDAR both count it.

@@ -251,13 +251,16 @@ def room_for(points, lin: float, ang: float, lat: float, secs: float,
              radius: float, margin: float):
     """How long a manoeuvre may run in the room a scan shows (--guard, a real robot).
 
-    `points` are the scan in base_link (x ahead, y left). A straight move is shortened
+    `points` are the scan in base_link (x ahead, y left). Fail-closed: an empty point
+    cloud refuses motion (blind). A straight move is shortened
     so that it stops `margin` short of the first return in its corridor (the robot's
     width), and skipped if that leaves less than MIN_DIST_M to measure; an
     arc is skipped if anything lies within the circle it sweeps (plus the margin); a
     spin is skipped if anything is inside the footprint. Returns (secs, note): secs
     None means skip; note says why, "" when the full manoeuvre fits.
     """
+    if len(points) == 0:
+        return None, "no valid LiDAR points (blind)"
     if lin and ang:
         r = abs(lin / ang)
         cy = r if ang * lin > 0 else -r          # the turn's centre, left or right

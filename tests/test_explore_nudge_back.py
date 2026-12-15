@@ -12,7 +12,7 @@ import types
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "explore_nudge.py")
 
 
-def _run(monkeypatch, wall_ahead, wall_behind=3.0, distance=0.8, side_walls=None):
+def _run(monkeypatch, wall_ahead, wall_behind=3.0, distance=0.8, side_walls=None, scan_ranges=None, expect_rc=0):
     robot = {"x": 0.0, "y": 0.0, "yaw": 0.0, "vx": 0.0, "wz": 0.0, "t": 0.0}
     subs = {}
 
@@ -45,7 +45,14 @@ def _run(monkeypatch, wall_ahead, wall_behind=3.0, distance=0.8, side_walls=None
         robot["t"] += dt
         subs["odom"](odom_msg())
         if "scan" in subs:
-            subs["scan"](types.SimpleNamespace(header=types.SimpleNamespace(frame_id="laser")))
+            subs["scan"](types.SimpleNamespace(
+                header=types.SimpleNamespace(frame_id="laser"),
+                ranges=scan_ranges if scan_ranges is not None else [float("inf")] * 360,
+                range_min=0.05,
+                range_max=12.0,
+                angle_min=0.0,
+                angle_increment=2.0 * math.pi / 360,
+            ))
 
     def scan_points(_d, laser=None):
         # Walls fixed in the room, returned in the robot's frame.
@@ -60,7 +67,7 @@ def _run(monkeypatch, wall_ahead, wall_behind=3.0, distance=0.8, side_walls=None
             pts.append((c * dx + s * dy, -s * dx + c * dy))
         return pts
 
-    clock = types.SimpleNamespace(time=lambda: robot["t"], sleep=lambda s: None)
+    clock = types.SimpleNamespace(time=lambda: robot["t"], monotonic=lambda: robot["t"], sleep=lambda s: None)
     mods = {
         "rclpy": types.SimpleNamespace(init=lambda: None, shutdown=lambda: None, spin_once=spin_once),
         "rclpy.node": types.SimpleNamespace(Node=Node),
@@ -68,8 +75,15 @@ def _run(monkeypatch, wall_ahead, wall_behind=3.0, distance=0.8, side_walls=None
         "geometry_msgs.msg": types.SimpleNamespace(Twist=Msg, TwistStamped=Msg),
         "nav_msgs.msg": types.SimpleNamespace(Odometry=object),
         "sensor_msgs.msg": types.SimpleNamespace(LaserScan=object),
-        "scan_match": types.SimpleNamespace(laser_pose=lambda n, f: (0.0, 0.0, 0.0),
-                                            scan_points=scan_points, scan_dict=lambda m: {}),
+        "scan_match": types.SimpleNamespace(
+            laser_pose=lambda n, f: (0.0, 0.0, 0.0),
+            scan_points=scan_points,
+            scan_dict=lambda m: {},
+            SCAN_STALE_S=0.5,
+            scan_health_fault=lambda scan, age, **kw: (
+                "no /scan" if scan is None else (f"stale {age:.2f}s" if age > 0.5 else "")
+            ),
+        ),
         "time": clock,
     }
     for k, v in mods.items():
@@ -79,7 +93,7 @@ def _run(monkeypatch, wall_ahead, wall_behind=3.0, distance=0.8, side_walls=None
     try:
         runpy.run_path(SCRIPT, run_name="__main__")
     except SystemExit as e:
-        assert e.code == 0
+        assert e.code == expect_rc
     return robot
 
 
@@ -115,3 +129,12 @@ def test_an_open_room_still_drives_the_whole_pattern(monkeypatch, capsys):
     robot = _run(monkeypatch, wall_ahead=5.0)
     assert "out, turn, back, turn" in capsys.readouterr().out
     assert math.hypot(robot["x"], robot["y"]) < 0.05
+
+
+def test_sparse_or_blind_scan_refuses_to_move_or_spin(monkeypatch, capsys):
+    sparse = [2.0] * 7 + [float("nan")] * 353
+    robot = _run(monkeypatch, wall_ahead=5.0, scan_ranges=sparse, expect_rc=1)
+    out = capsys.readouterr().out
+    assert "refusing to" in out
+    assert math.hypot(robot["x"], robot["y"]) == 0.0
+    assert abs(robot["yaw"]) == 0.0
