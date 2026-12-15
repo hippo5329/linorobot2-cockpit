@@ -502,8 +502,8 @@ jobs:
       # choice is the env's (`lidar_comm`, `sim_ld19`) and every ESP32 image
       # carries the file -- the variant grepped for a macro that no longer
       # exists and failed every run from eb50af0. What is left to hold is that
-      # the forwarding path is LINKED into the image: rx_callback, its UART
-      # callback, exists only inside lidar.cpp's ESP32 branch.
+      # the forwarding path is LINKED into the image: lidar_udp_task, its
+      # FreeRTOS UART-to-UDP task, exists only inside lidar.cpp's ESP32 branch.
       - name: The real-LiDAR-over-UDP path is in the image (lidar.cpp)
         if: startsWith(matrix.env, 'esp32')
         run: |
@@ -512,7 +512,7 @@ jobs:
           nm=$(ls ~/.platformio/packages/toolchain-xtensa-esp-elf/bin/xtensa-esp-elf-nm \
                   ~/.platformio/packages/toolchain-xtensa-esp32*/bin/xtensa-esp32*-elf-nm 2>/dev/null | head -1)
           [ -n "$nm" ] || { echo "::error::no xtensa nm under ~/.platformio/packages"; exit 1; }
-          "$nm" -C firmware/.pio/build/${{ matrix.env }}/firmware.elf | grep -q ' T rx_callback()' \
+          "$nm" -C firmware/.pio/build/${{ matrix.env }}/firmware.elf | grep -qE ' [tT] lidar_udp_task\(' \
             || { echo "::error::lidar.cpp's forwarding path is not in ${{ matrix.env }}"; exit 1; }
 
   ros2:

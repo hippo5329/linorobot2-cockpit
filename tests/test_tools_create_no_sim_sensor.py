@@ -66,11 +66,14 @@ def test_base_never_turns_real_only():
     for m in re.finditer(r"envSetRealOnly\(true\);", body):
         nxt = re.search(r"return (APP_\w+);", body[m.end():])
         assert nxt and nxt.group(1) == "APP_TOOL", "a path through envSetRealOnly ends in base"
-    # And nothing else turns it on: only the tool's own selection and its boot window.
+    # Only tools.cpp (for tool mode) and main.cpp (strictly when !sim_wheels,
+    # so real-wheel robots never instantiate simulated sensors) may set real-only.
     sources = [f for d in ("src", "common") for ext in ("*.c", "*.cpp", "*.h")
                for f in glob.glob(os.path.join(REPO_ROOT, "firmware", d, "**", ext), recursive=True)]
     setters = [f for f in sources if "envSetRealOnly(!toolWalk());" in _read(f) or "envSetRealOnly(true)" in _read(f)]
-    assert [os.path.basename(f) for f in setters] == ["tools.cpp"]
+    assert sorted(os.path.basename(f) for f in setters) == ["main.cpp", "tools.cpp"]
+    main_src = _read(os.path.join(REPO_ROOT, "firmware", "src", "main.cpp"))
+    assert "if (!sim_wheels)" in main_src and "envSetRealOnly(true);" in main_src
 
 
 @pytest.mark.parametrize("kind", ["IMU", "MAG"])

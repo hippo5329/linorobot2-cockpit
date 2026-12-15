@@ -334,7 +334,7 @@ def test_an_ota_transfer_has_the_radio_to_itself():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     lidar = open(os.path.join(root, "firmware", "common", "lib", "lidar", "lidar.cpp")).read()
     assert "if (!forwarding || paused) {" in lidar
-    assert "if (WiFi.status() != WL_CONNECTED) {" in lidar
+    assert "WiFi.status() == WL_CONNECTED" in lidar
     cb = lidar[lidar.index("void rx_err_callback("):lidar.index("void pauseLidar(void)")]
     assert "if (paused)\n    return;" in cb and "now - last_ms < 1000" in cb, \
         "every UART error is a syslog packet again"
