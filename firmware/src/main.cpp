@@ -3111,6 +3111,9 @@ struct timespec getTime()
 // held to a plausible epoch -- int32 seconds, after 2023 -- and, until one lands,
 // retried every second (resyncTime) instead of leaving the session on uptime stamps.
 #define TIME_EPOCH_MIN_S 1700000000LL           // 2023-11: no agent clock is older
+#ifndef TIME_RESYNC_MS
+#define TIME_RESYNC_MS 30000                    // periodic resync for RTC-less hosts (e.g. Pi NTP step)
+#endif
 static int64_t epoch_offset_us = 0;             // epoch_us - monotonic_us
 static bool time_ok = false;
 
@@ -3125,9 +3128,9 @@ static inline int64_t monotonicUs()
 #endif
 }
 
-bool syncTime()
+static bool syncTimeWithTimeout(int timeout_ms)
 {
-    if (rmw_uros_sync_session(1000) != RMW_RET_OK || !rmw_uros_epoch_synchronized())
+    if (rmw_uros_sync_session(timeout_ms) != RMW_RET_OK || !rmw_uros_epoch_synchronized())
         return false;
     const int64_t epoch_us = rmw_uros_epoch_nanos() / 1000;
     const int64_t now_us = monotonicUs();
@@ -3142,10 +3145,17 @@ bool syncTime()
     return true;
 }
 
+bool syncTime()
+{
+    return syncTimeWithTimeout(1000);
+}
+
 static void resyncTime()
 {
     if (!time_ok)
-        EXECUTE_EVERY_N_MS(1000, { syncTime(); });
+        EXECUTE_EVERY_N_MS(1000, { syncTimeWithTimeout(50); });
+    else if (TIME_RESYNC_MS > 0)
+        EXECUTE_EVERY_N_MS(TIME_RESYNC_MS, { syncTimeWithTimeout(50); });
 }
 
 struct timespec getTime()
