@@ -846,6 +846,29 @@ ATD_PY
     echo "[vendor] ${pkg}: ament_target_dependencies -> target_link_libraries"
 done
 
+# rclcpp::spin_some(node) free function is removed in Rolling (deprecated since
+# Kilted/Lyrical). Replace with a scoped SingleThreadedExecutor, which works on
+# Jazzy, Lyrical, and Rolling and detaches the node cleanly when leaving scope.
+for rel in \
+    ydlidar_ros2_driver/src/ydlidar_ros2_driver_node.cpp \
+    sllidar_ros2/src/sllidar_node.cpp \
+    m-explore-ros2/explore/src/costmap_client.cpp; do
+    F="${VENDOR}/${rel}"
+    [ -f "$F" ] && grep -q "rclcpp::spin_some(" "$F" || continue
+    python3 - "$F" <<'SPIN_PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+s2 = re.sub(
+    r"rclcpp::spin_some\(([^;]+)\);",
+    r"{ rclcpp::executors::SingleThreadedExecutor _ex; _ex.add_node(\1); _ex.spin_some(); }",
+    s,
+)
+assert s2 != s, f"{p}: rclcpp::spin_some() pattern not matched"
+open(p, "w").write(s2)
+SPIN_PY
+    echo "[vendor] ${rel}: rclcpp::spin_some -> scoped SingleThreadedExecutor"
+done
+
 for pkg in "${PACKAGES[@]}"; do
     marker="package.xml"; [ "$pkg" = "YDLidar-SDK" ] && marker="CMakeLists.txt"
     [ "$pkg" = "m-explore-ros2" ] && marker="explore/package.xml"
