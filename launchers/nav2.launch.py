@@ -705,7 +705,10 @@ def launch_setup(context, *args, **kwargs):
                 follow_path.pop(dead, None)
             follow_path["primary_controller"] = {
                 "plugin": primary_plugin,
-                "desired_linear_vel": follow_path.pop("desired_linear_vel", 0.4),
+                # Nav2 1.5+ (Lyrical/Rolling) renamed RPP's desired_linear_vel -> max_linear_vel.
+                "max_linear_vel": follow_path.pop(
+                    "max_linear_vel", follow_path.pop("desired_linear_vel", 0.4)
+                ),
                 "lookahead_dist": follow_path.pop("lookahead_dist", 0.6),
                 "min_lookahead_dist": follow_path.pop("min_lookahead_dist", 0.3),
                 "max_lookahead_dist": follow_path.pop("max_lookahead_dist", 0.9),

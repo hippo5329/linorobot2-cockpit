@@ -42,6 +42,9 @@ def test_the_nesting_writes_no_key_lyrical_does_not_read():
     keys = {k.value for k in nested.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
     dead = sorted(keys & NOT_READ_BY_LYRICAL_RPP)
     assert not dead, f"the Lyrical primary_controller block sets {dead}, which Nav2 1.5.1's RPP never reads"
+    assert "desired_linear_vel" not in keys, (
+        "the Lyrical primary_controller block should emit max_linear_vel, not deprecated desired_linear_vel"
+    )
 
 
 def _nested_block():
@@ -52,7 +55,7 @@ def _nested_block():
                         for k in node.value.keys if k is not None)):
             keys = [k.value for k in node.value.keys
                     if isinstance(k, ast.Constant) and isinstance(k.value, str)]
-            if "lookahead_dist" in keys and "desired_linear_vel" in keys:
+            if "lookahead_dist" in keys and "max_linear_vel" in keys:
                 return node.value
     raise AssertionError("the Lyrical primary_controller block is gone")
 
