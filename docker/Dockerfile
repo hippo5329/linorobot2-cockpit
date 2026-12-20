@@ -255,19 +255,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         || echo "[build] no slam_toolbox binary for ${ROS_DISTRO}; building from source next") \
     && rm -rf /var/lib/apt/lists/*
 
-# Depth cameras + scan filters. depthai-ros-driver and openni2-camera are optional
-# third-party drivers that may lag behind a rolling snapshot, so install them only
-# when apt carries them for this distro.
+# Depth cameras + scan filters. realsense2-camera, depthai-ros-driver and
+# openni2-camera are optional third-party drivers that may lag behind a rolling
+# snapshot, so install them only when apt carries them for this distro.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-${ROS_DISTRO}-depthimage-to-laserscan \
-        ros-${ROS_DISTRO}-realsense2-camera \
         ros-${ROS_DISTRO}-laser-filters \
         ros-${ROS_DISTRO}-camera-info-manager ros-${ROS_DISTRO}-cv-bridge \
         ros-${ROS_DISTRO}-image-geometry ros-${ROS_DISTRO}-image-publisher \
         ros-${ROS_DISTRO}-image-transport ros-${ROS_DISTRO}-message-filters \
         ros-${ROS_DISTRO}-tf2-eigen ros-${ROS_DISTRO}-tf2-sensor-msgs \
         libuvc-dev libgoogle-glog-dev \
-    && for p in ros-${ROS_DISTRO}-depthai-ros-driver ros-${ROS_DISTRO}-openni2-camera; do \
+    && for p in ros-${ROS_DISTRO}-realsense2-camera ros-${ROS_DISTRO}-depthai-ros-driver ros-${ROS_DISTRO}-openni2-camera; do \
            if apt-cache show "$p" >/dev/null 2>&1; then \
                apt-get install -y --no-install-recommends "$p"; \
            else \
