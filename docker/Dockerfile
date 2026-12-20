@@ -241,9 +241,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ros-${ROS_DISTRO}-imu-tools \
         ros-${ROS_DISTRO}-robot-state-publisher \
         ros-${ROS_DISTRO}-joint-state-publisher \
-        ros-${ROS_DISTRO}-joy-linux \
         ros-${ROS_DISTRO}-teleop-twist-joy \
         lsof usbutils udev curl ca-certificates util-linux \
+    && if apt-cache show ros-${ROS_DISTRO}-joy-linux >/dev/null 2>&1; then \
+           apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-joy-linux; \
+       elif apt-cache show ros-${ROS_DISTRO}-joy >/dev/null 2>&1; then \
+           echo "[build] ros-${ROS_DISTRO}-joy-linux not published for ${ROS_DISTRO}; installing ros-${ROS_DISTRO}-joy"; \
+           apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-joy; \
+       else \
+           echo "[build] optional joy package not published for ${ROS_DISTRO}; skipping"; \
+       fi \
     && (apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-slam-toolbox \
         || echo "[build] no slam_toolbox binary for ${ROS_DISTRO}; building from source next") \
     && rm -rf /var/lib/apt/lists/*
