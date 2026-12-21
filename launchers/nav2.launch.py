@@ -814,6 +814,18 @@ def launch_setup(context, *args, **kwargs):
         nav2_data.setdefault("lifecycle_manager_slam", {})["ros__parameters"] = {"bond_timeout": 0.0, "bond_heartbeat_period": 0.0}
     else:
         # Jazzy standards
+        # On Jazzy the flat FollowPath shares keys between RotationShimController
+        # and RPP. Reference configs ship rotate_to_goal_heading: false, and with
+        # interpolate_curvature_after_goal: true RPP projects past the goal instead
+        # of rotating to the goal yaw once xy is reached, stalling SimpleGoalChecker
+        # (yaw_goal_tolerance 4 deg) on return-home legs (TS100 4WD Jazzy, 2026-12-21).
+        # Let RotationShimController own both in-place turns (to path and to goal
+        # heading) and disable RPP's own use_rotate_to_heading, matching Lyrical/Rolling.
+        ctrl_params = nav2_data.setdefault("controller_server", {}).setdefault("ros__parameters", {})
+        follow_path = ctrl_params.setdefault("FollowPath", {})
+        if "primary_controller" in follow_path and isinstance(follow_path["primary_controller"], str):
+            follow_path["use_rotate_to_heading"] = False
+            follow_path["rotate_to_goal_heading"] = True
         nav2_data.setdefault("lifecycle_manager_navigation", {})["ros__parameters"] = {"bond_timeout": 0.0, "bond_heartbeat_period": 0.0}
         nav2_data.setdefault("lifecycle_manager_slam", {})["ros__parameters"] = {"bond_timeout": 0.0, "bond_heartbeat_period": 0.0}
 

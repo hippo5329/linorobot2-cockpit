@@ -140,3 +140,14 @@ def test_lyricals_rpp_leaves_the_in_place_turns_to_the_shim():
     v = vals["use_rotate_to_heading"]
     assert isinstance(v, ast.Constant) and v.value is False, ast.dump(v)
     assert 'follow_path["rotate_to_goal_heading"] = True' in _src()
+
+
+def test_jazzys_shim_also_turns_to_goal_heading_and_disables_rpp_rotate():
+    """On Jazzy (flat FollowPath), RotationShimController must also own the final
+    in-place turn to goal heading (rotate_to_goal_heading=True) with RPP's own
+    use_rotate_to_heading=False so return-home legs satisfy SimpleGoalChecker
+    without stalling (TS100 4WD Jazzy, 2026-12-21)."""
+    src = _src()
+    jazzy = src[src.index("# Jazzy standards"):src.index("# collision_monitor")]
+    assert 'follow_path["rotate_to_goal_heading"] = True' in jazzy
+    assert 'follow_path["use_rotate_to_heading"] = False' in jazzy
