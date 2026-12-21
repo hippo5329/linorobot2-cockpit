@@ -29,7 +29,8 @@ SCRIPTS = os.path.join(os.path.dirname(ROOT), "linorobot2-cockpit-lab",
                        "skills", "bench-rig", "scripts")
 
 pytestmark = pytest.mark.skipif(
-    not os.path.isdir(SCRIPTS), reason="the lab repo is not checked out here")
+    not os.path.exists(os.path.join(SCRIPTS, "full_matrix.sh")),
+    reason="the lab repo is not checked out here")
 
 
 def _read(name):
