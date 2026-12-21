@@ -86,6 +86,8 @@ async function useSimRobot() { switched.push("bare_sim"); state.robot_name = "ba
 async function selectRobot(n) { switched.push(n); }
 async function useDefaultRobotFor(sil) { switched.push(`lino_${sil}`); }
 eval(pick("function isGeneratedRobot(") + pick("function activeRobot(") +
+     pick("function isReferenceDesign(") + pick("function activeRobotIsReal(") +
+     pick("function isSimMcuRobot(") +
      "let noBoardBusy = false;\n" + pick("async function noBoardSwitch(") + `
 noBoardSwitch(s).then(() => console.log(JSON.stringify({ switched, robot: state.robot_name,
   shown: !el.hidden, text: el.innerHTML })));`);

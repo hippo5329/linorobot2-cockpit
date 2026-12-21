@@ -26,7 +26,7 @@
     <div>
       <div class="u-flex u-items-center u-gap-8 u-flex-wrap">
         <h1 class="brand-title u-m-0" style="font-size:17px; line-height:1.2;">Linorobot2 <span class="badge-accent">Cockpit</span></h1>
-        <span id="header-build-version" class="badge-pill" style="font-size:0.7rem; font-family:var(--font-mono); background:rgba(56, 189, 248, 0.15); color:#38bdf8; border:1px solid rgba(56, 189, 248, 0.35); padding:1px 6px; font-weight:700;" title="Firmware & Cockpit Build Version">rc-20260927.3</span>
+        <span id="header-build-version" class="badge-pill" style="font-size:0.7rem; font-family:var(--font-mono); background:rgba(56, 189, 248, 0.15); color:#38bdf8; border:1px solid rgba(56, 189, 248, 0.35); padding:1px 6px; font-weight:700;" title="Firmware & Cockpit Build Version">…</span>
         <div class="git-version-row">
           <button id="git-version-badge" class="git-version-badge" type="button" aria-expanded="false"
                   title="Repo version the web server started on — click for branch, remotes &amp; recent commits">
@@ -208,12 +208,16 @@
           <span class="u-text-0-75rem u-font-700 u-uppercase" style="letter-spacing:0.05em; color:var(--accent-primary);">Workflow Step 1 · Microcontroller Discovery</span>
           <h3 class="u-flex u-items-center u-gap-8" style="margin:4px 0 0; font-size:1.1rem;">
             <span>🔌 Auto-Detected MCU:</span>
-            <span id="base-detected-mcu-name" style="color:#38bdf8; font-family:var(--font-mono); font-weight:700;">Raspberry Pi Pico 2 (RP2350)</span>
+            <!-- Neutral until the first poll lands: this shipped a reference build's board
+                 ("Raspberry Pi Pico 2 (RP2350)") as the placeholder, so an ESP32-S3 robot
+                 announced the wrong board from its first screen (pi5 walkthrough,
+                 2026-12-21). updateMcuDiscoveryCard() names what the bus says. -->
+            <span id="base-detected-mcu-name" style="color:#38bdf8; font-family:var(--font-mono); font-weight:700;">Scanning...</span>
           </h3>
-          <p class="hint" id="base-detected-mcu-desc" style="margin:4px 0 0;">Probed via USB sysfs VID:PID on host port <code>/dev/ttyACM0</code>.</p>
+          <p class="hint" id="base-detected-mcu-desc" style="margin:4px 0 0;">Waiting for the first status poll — no board is named yet.</p>
         </div>
         <div class="u-flex u-gap-8 u-items-center">
-          <span id="base-mcu-status-pill" class="pill pill-ok">Online &amp; Bound</span>
+          <span id="base-mcu-status-pill" class="pill pill-unknown">Scanning...</span>
           <button type="button" id="btn-redetect-mcu" class="btn btn-secondary btn-sm" title="Re-scan connected USB serial ports">🔄 Re-scan Hardware</button>
         </div>
       </div>
@@ -3259,7 +3263,7 @@ const int16_t ADC_LUT[4096] = { /* table */ };</code></pre>
 
 </main>
 
-<div class="console-wrap" id="console-wrap">
+<div class="console-wrap console-hidden" id="console-wrap">
   <div class="console-header" id="console-header" title="Click header or toggle button to shrink/expand terminal into one line">
     <span class="console-icon">💻</span>
     <span id="console-title" style="font-weight:600;">Output</span>
@@ -3384,7 +3388,9 @@ podman run --rm hello-world</code></pre>
         <span style="font-size:1.6rem;">🚀</span>
         <div>
           <h2 class="u-text-slate-50" style="margin:0; font-size:1.25rem; font-weight:700;">Linorobot2 <span style="color:#38bdf8;">Cockpit</span></h2>
-          <span class="u-text-0-75rem u-font-700" style="font-family:var(--font-mono); background:rgba(56,189,248,0.15); color:#38bdf8; border:1px solid rgba(56,189,248,0.35); padding:1px 6px; border-radius:4px;">rc-20260927.3</span>
+          <!-- Filled from the same source as the header badge (/api/gitinfo) by loadGitInfo():
+               a hardcoded version here never updated, and release verification read it. -->
+          <span id="about-build-version" class="u-text-0-75rem u-font-700" style="font-family:var(--font-mono); background:rgba(56,189,248,0.15); color:#38bdf8; border:1px solid rgba(56,189,248,0.35); padding:1px 6px; border-radius:4px;">…</span>
         </div>
       </div>
       <button type="button" id="btn-close-about-modal" class="btn btn-sm" style="font-size:1.1rem;padding:2px 8px;">✕</button>

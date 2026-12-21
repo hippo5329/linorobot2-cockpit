@@ -50,6 +50,18 @@ class iter_lines:
         return self._lines.pop(0) if self._lines else ""
 
 
+def _reset_one_click():
+    """The run record back to a server that has never run one -- including the
+    server-owned-run fields (state, buffer, verdict opts) the lifecycle tests use."""
+    with rh._ONE_CLICK_LOCK:
+        rh._ONE_CLICK.update(proc=None, reserved_at=None, state="idle", exit_code=None,
+                             started_at=None, finished_at=None, robot=None, controller=None,
+                             verdict=None)
+        rh._ONE_CLICK["lines"].clear()
+        rh._ONE_CLICK["seq"] = 0
+        rh._ONE_CLICK["dropped"] = 0
+
+
 @pytest.fixture
 def fake_run(monkeypatch, tmp_path):
     FakeProc.started = []
@@ -58,9 +70,9 @@ def fake_run(monkeypatch, tmp_path):
     maps.mkdir()
     (maps / "kitchen.yaml").write_text("image: kitchen.pgm\n")
     monkeypatch.setattr(rh, "maps_dir", lambda: str(maps))
-    rh._ONE_CLICK.update(proc=None, reserved_at=None)
+    _reset_one_click()
     yield maps
-    rh._ONE_CLICK.update(proc=None, reserved_at=None)
+    _reset_one_click()
 
 
 def call_route(**kw):

@@ -230,6 +230,15 @@ async function boardMatchesOrWarn(controller, action) {
 function knownGit(v) {
   return Boolean(v) && !["unknown", "no-git", "none", ""].includes(String(v).trim().toLowerCase());
 }
+// The build's version as the user should read it. `rc-20261221.1` stays `rc-20261221.1`:
+// the header badge used to prepend a `v` to everything, so an rc build read `vrc-...` --
+// misread three ways in one walkthrough (Sim MCU, 2026-12-21). A bare date gets the `v`.
+function buildVersionText(v) {
+  const s = String(v || "").trim();
+  if (!s) return "…";
+  if (/^v/i.test(s) || /^rc-/i.test(s)) return s;
+  return `v${s}`;
+}
 function hideGitChips() {
   document.getElementById("git-version-badge")?.closest(".git-version-row")?.setAttribute("hidden", "");
   document.getElementById("hdr-git-branch")?.parentElement?.setAttribute("hidden", "");
@@ -272,10 +281,21 @@ function toggleConsole(forceCollapse) {
   }
 }
 
+// The dock starts hidden (console-hidden in the markup): the fixed bottom bar covered
+// the landing page's lowest cards even when empty and folded (pi5 walkthrough,
+// 2026-12-21: at 1440x900 the folded dock's 34px sat over the Sim Mode card's tiles).
+// It appears the moment something runs -- every run path goes through openTerminal().
+// logLine() deliberately does NOT reveal it: startup status syncs log a line, and a
+// dock that pops up on load covers the page exactly like the old folded one did.
+function showConsoleDock() {
+  if (consoleWrap) consoleWrap.classList.remove("console-hidden");
+}
+
 function openTerminal(title) {
   if (title) {
     setConsoleTitle(title);
   }
+  showConsoleDock();
   if (consoleWrap && consoleWrap.classList.contains("collapsed")) {
     toggleConsole(false);
   }
@@ -699,6 +719,115 @@ function ws() {
 // guards among them) judged the wrong robot. Such a response is dropped whole;
 // selectRobot() polls again when it is done.
 let robotEpoch = 0;
+// The discovery readouts (header badge, landing card, status pill): what the bus says,
+// and nothing else. The landing card used to ship the first board a reference build
+// happened to use ("Raspberry Pi Pico 2 (RP2350)") as its placeholder, so an ESP32-S3
+// robot announced the wrong board from its first screen until the first poll landed
+// (pi5 walkthrough, 2026-12-21). With nothing detected the card says it is scanning;
+// it never names a board the bus did not.
+function updateMcuDiscoveryCard(s) {
+  const mcuBadge = document.getElementById("hdr-detected-mcu-badge");
+  const mcuIdBadge = document.getElementById("hdr-board-id-badge");
+  const baseMcuName = document.getElementById("base-detected-mcu-name");
+  const baseMcuDesc = document.getElementById("base-detected-mcu-desc");
+  const baseMcuPill = document.getElementById("base-mcu-status-pill");
+  if (!s || !(s.detected_mcu || s.controller)) {
+    if (mcuBadge) {
+      mcuBadge.textContent = "Scanning...";
+      mcuBadge.title = "Auto-detected MCU: waiting for the first status poll";
+    }
+    if (mcuIdBadge) mcuIdBadge.hidden = true;
+    if (baseMcuName) baseMcuName.textContent = "Scanning...";
+    if (baseMcuDesc) baseMcuDesc.innerHTML = "Waiting for the first status poll — no board is named yet.";
+    if (baseMcuPill) {
+      baseMcuPill.textContent = "Scanning...";
+      baseMcuPill.className = "pill pill-unknown";
+    }
+    return;
+  }
+  const detectedMcu = s.detected_mcu || s.controller;
+  const detectedChip = s.detected_chip || detectedMcu;
+  // The board's own name for itself, when it has one. The VID:PID above says
+  // which KIND of part is plugged in; this says WHICH ONE, which is the only
+  // thing that tells two identical boards apart on one bench. The key is the
+  // claim and the two are never merged: `uid` is the silicon's own id (RP2350
+  // chip info, ESP32 eFuse MAC), `flashid` is the external flash chip's, all
+  // an RP2040 has to offer -- it moves with the flash, not the MCU.
+  const bid = s.board_id;
+  const idKind = bid && bid.kind === "flashid" ? "flash" : "chip";
+  const idLabel = bid ? `${idKind} ${bid.id}` : "";
+  if (mcuBadge) {
+    mcuBadge.textContent = detectedChip;
+    mcuBadge.title = bid
+      ? `Auto-detected MCU: ${detectedMcu} (${detectedChip})\n` +
+        (bid.kind === "flashid"
+          ? `Flash chip id ${bid.id} — this RP2040 has no id of its own, so this names the board but moves if the flash is replaced.`
+          : `Chip uid ${bid.id} — burned into the silicon.`) +
+        (bid.confirmed ? "" : " (from a flash this host did not hear confirmed)")
+      : `Auto-detected MCU: ${detectedMcu} (${detectedChip})`;
+  }
+  if (mcuIdBadge) {
+    mcuIdBadge.textContent = idLabel;
+    mcuIdBadge.hidden = !bid;
+    if (mcuBadge) mcuIdBadge.title = mcuBadge.title;
+  }
+  if (baseMcuName) {
+    baseMcuName.textContent = detectedChip;
+  }
+  const busPorts = (s.ports && s.ports.local_ports) || [];
+  const busWhere = "this robot computer";
+  if (baseMcuDesc) {
+    const lp = busPorts.find(p => p.mcu_hint === detectedMcu) || busPorts[0];
+    if (s.mcu_detected && lp) {
+      baseMcuDesc.innerHTML = `Probed via USB sysfs VID:PID <code>${lp.vid || ""}:${lp.pid || ""}</code> on <code>${lp.path}</code> at ${escapeHtml(busWhere)} (${lp.product || lp.chip}).`;
+    } else if (s.mcu_onboard) {
+      // Built into this computer (the UNO Q's STM32): never on USB, so neither a VID:PID
+      // nor a board waiting in its USB bootloader has anything to do with it.
+      baseMcuDesc.innerHTML = `On this board, not on USB: <b>${escapeHtml(detectedChip)}</b>, the ` +
+        `board's own base controller, wired to ${escapeHtml(busWhere)} over its internal UART ` +
+        `<code>${escapeHtml(s.detected_port || "")}</code> (micro-ROS) and flashed over SWD.`;
+    } else if (controllerIsOnboard(s)) {
+      baseMcuDesc.innerHTML = `This robot's base controller is the UNO Q's on-board STM32, reached ` +
+        `over the board's internal UART (<code>/dev/ttyHS1</code>) and SWD — never USB — and ` +
+        `${escapeHtml(busWhere)} does not identify as a UNO Q. Open this cockpit on the UNO Q itself.`;
+    } else if (String(s.controller || "").toLowerCase() === "sim") {
+      baseMcuDesc.innerHTML = `The <b>Sim MCU</b>: the firmware runs on ${escapeHtml(busWhere)}, ` +
+        `so there is no board to probe. Plug one in to flash and run it.`;
+    } else if (s.board_on_wifi) {
+      baseMcuDesc.innerHTML = `This robot's board is reached over <b>Wi-Fi</b> (micro-ROS over udp4), ` +
+        `not USB: nothing on the bus is expected. Showing the controller from your robot config ` +
+        `(<code>${escapeHtml(detectedMcu)}</code>).`;
+    } else {
+      // Nothing answered. Say that, and clear the probe line -- leaving the
+      // previous poll's VID:PID under a heading that says "Auto-Detected"
+      // presents a configured fallback as a live reading. This is the
+      // normal state while a board sits in BOOTSEL, i.e. mid-flash.
+      baseMcuDesc.innerHTML = `No board is answering on the USB bus right now — showing the ` +
+        `controller from your robot config (<code>${escapeHtml(detectedMcu)}</code>), not a probe ` +
+        `result. This is expected while a board is in BOOTSEL during flashing.`;
+    }
+  }
+  if (baseMcuName) {
+    baseMcuName.textContent = s.mcu_detected ? detectedChip : `${detectedMcu} (from config — nothing detected)`;
+  }
+  if (baseMcuPill) {
+    const lp = busPorts.find(p => p.mcu_hint === detectedMcu) || busPorts[0];
+    if (lp) {
+      baseMcuPill.textContent = lp.busy ? "In Use / Busy" : "Online & Free";
+      baseMcuPill.className = "pill " + (lp.busy ? "pill-busy" : "pill-ok");
+    } else if (s.mcu_onboard) {
+      baseMcuPill.textContent = "On board (UART / SWD)";
+      baseMcuPill.className = "pill pill-ok";
+    } else if (s.board_on_wifi) {
+      baseMcuPill.textContent = "Over Wi-Fi";
+      baseMcuPill.className = "pill pill-unknown";
+    } else {
+      baseMcuPill.textContent = "Offline / Not Connected";
+      baseMcuPill.className = "pill pill-unknown";
+    }
+  }
+}
+
 async function refreshStatus() {
   const epoch = robotEpoch;
   try {
@@ -784,76 +913,10 @@ async function refreshStatus() {
       cfgDistroSel.value = s.ros_distro;
     }
 
+    updateMcuDiscoveryCard(s);
     if (s.detected_mcu || s.controller) {
       const detectedMcu = s.detected_mcu || s.controller;
-      const detectedChip = s.detected_chip || detectedMcu;
-      // The board's own name for itself, when it has one. The VID:PID above says
-      // which KIND of part is plugged in; this says WHICH ONE, which is the only
-      // thing that tells two identical boards apart on one bench. The key is the
-      // claim and the two are never merged: `uid` is the silicon's own id (RP2350
-      // chip info, ESP32 eFuse MAC), `flashid` is the external flash chip's, all
-      // an RP2040 has to offer -- it moves with the flash, not the MCU.
-      const bid = s.board_id;
-      const idKind = bid && bid.kind === "flashid" ? "flash" : "chip";
-      const idLabel = bid ? `${idKind} ${bid.id}` : "";
-      const mcuBadge = document.getElementById("hdr-detected-mcu-badge");
-      if (mcuBadge) {
-        mcuBadge.textContent = detectedChip;
-        mcuBadge.title = bid
-          ? `Auto-detected MCU: ${detectedMcu} (${detectedChip})\n` +
-            (bid.kind === "flashid"
-              ? `Flash chip id ${bid.id} — this RP2040 has no id of its own, so this names the board but moves if the flash is replaced.`
-              : `Chip uid ${bid.id} — burned into the silicon.`) +
-            (bid.confirmed ? "" : " (from a flash this host did not hear confirmed)")
-          : `Auto-detected MCU: ${detectedMcu} (${detectedChip})`;
-      }
-      const mcuIdBadge = document.getElementById("hdr-board-id-badge");
-      if (mcuIdBadge) {
-        mcuIdBadge.textContent = idLabel;
-        mcuIdBadge.hidden = !bid;
-        if (mcuBadge) mcuIdBadge.title = mcuBadge.title;
-      }
-      const baseMcuName = document.getElementById("base-detected-mcu-name");
-      if (baseMcuName) {
-        baseMcuName.textContent = detectedChip;
-      }
-      const busPorts = (s.ports && s.ports.local_ports) || [];
-      const busWhere = "this robot computer";
-      const baseMcuDesc = document.getElementById("base-detected-mcu-desc");
-      if (baseMcuDesc) {
-        const lp = busPorts.find(p => p.mcu_hint === detectedMcu) || busPorts[0];
-        if (s.mcu_detected && lp) {
-          baseMcuDesc.innerHTML = `Probed via USB sysfs VID:PID <code>${lp.vid || ""}:${lp.pid || ""}</code> on <code>${lp.path}</code> at ${escapeHtml(busWhere)} (${lp.product || lp.chip}).`;
-        } else if (s.mcu_onboard) {
-          // Built into this computer (the UNO Q's STM32): never on USB, so neither a VID:PID
-          // nor a board waiting in its USB bootloader has anything to do with it.
-          baseMcuDesc.innerHTML = `On this board, not on USB: <b>${escapeHtml(detectedChip)}</b>, the ` +
-            `board's own base controller, wired to ${escapeHtml(busWhere)} over its internal UART ` +
-            `<code>${escapeHtml(s.detected_port || "")}</code> (micro-ROS) and flashed over SWD.`;
-        } else if (controllerIsOnboard(s)) {
-          baseMcuDesc.innerHTML = `This robot's base controller is the UNO Q's on-board STM32, reached ` +
-            `over the board's internal UART (<code>/dev/ttyHS1</code>) and SWD — never USB — and ` +
-            `${escapeHtml(busWhere)} does not identify as a UNO Q. Open this cockpit on the UNO Q itself.`;
-        } else if (String(s.controller || "").toLowerCase() === "sim") {
-          baseMcuDesc.innerHTML = `The <b>Sim MCU</b>: the firmware runs on ${escapeHtml(busWhere)}, ` +
-            `so there is no board to probe. Plug one in to flash and run it.`;
-        } else if (s.board_on_wifi) {
-          baseMcuDesc.innerHTML = `This robot's board is reached over <b>Wi-Fi</b> (micro-ROS over udp4), ` +
-            `not USB: nothing on the bus is expected. Showing the controller from your robot config ` +
-            `(<code>${escapeHtml(detectedMcu)}</code>).`;
-        } else {
-          // Nothing answered. Say that, and clear the probe line -- leaving the
-          // previous poll's VID:PID under a heading that says "Auto-Detected"
-          // presents a configured fallback as a live reading. This is the
-          // normal state while a board sits in BOOTSEL, i.e. mid-flash.
-          baseMcuDesc.innerHTML = `No board is answering on the USB bus right now — showing the ` +
-            `controller from your robot config (<code>${escapeHtml(detectedMcu)}</code>), not a probe ` +
-            `result. This is expected while a board is in BOOTSEL during flashing.`;
-        }
-      }
-      if (baseMcuName) {
-        baseMcuName.textContent = s.mcu_detected ? detectedChip : `${detectedMcu} (from config — nothing detected)`;
-      }
+
 
       // The bus contradicting the config, said before the user presses Start
       // rather than twenty seconds into a run. The verdict is computed server
@@ -874,23 +937,6 @@ async function refreshStatus() {
         }
       }
       noBoardSwitch(s);
-      const baseMcuPill = document.getElementById("base-mcu-status-pill");
-      if (baseMcuPill) {
-        const lp = busPorts.find(p => p.mcu_hint === detectedMcu) || busPorts[0];
-        if (lp) {
-          baseMcuPill.textContent = lp.busy ? "In Use / Busy" : "Online & Free";
-          baseMcuPill.className = "pill " + (lp.busy ? "pill-busy" : "pill-ok");
-        } else if (s.mcu_onboard) {
-          baseMcuPill.textContent = "On board (UART / SWD)";
-          baseMcuPill.className = "pill pill-ok";
-        } else if (s.board_on_wifi) {
-          baseMcuPill.textContent = "Over Wi-Fi";
-          baseMcuPill.className = "pill pill-unknown";
-        } else {
-          baseMcuPill.textContent = "Offline / Not Connected";
-          baseMcuPill.className = "pill pill-unknown";
-        }
-      }
       if (!window.hasInitializedPresets && typeof updateReferenceDesigns === "function") {
         window.hasInitializedPresets = true;
         updateReferenceDesigns(detectedMcu);
@@ -1038,8 +1084,14 @@ async function loadGitInfo() {
       text.textContent = shown;
     }
     const buildVerEl = document.getElementById("header-build-version");
-    if (buildVerEl && (gi.build_version || shown)) {
-      buildVerEl.textContent = gi.build_version ? `v${gi.build_version}` : `v${shown}`;
+    const aboutVerEl = document.getElementById("about-build-version");
+    const buildVer = gi.build_version || shown;
+    if (buildVer) {
+      if (buildVerEl) buildVerEl.textContent = buildVersionText(buildVer);
+      // The About modal used to hardcode an rc-... that never updated (Sim MCU walkthrough,
+      // 2026-12-21): release verification read the stale string. It reads the same source
+      // as the header badge -- /ws/VERSION through /api/gitinfo.
+      if (aboutVerEl) aboutVerEl.textContent = buildVersionText(buildVer);
     }
     if (badge) {
       if (gi.dirty || gi.moved_since_start) badge.classList.add("is-dirty");
@@ -1087,6 +1139,16 @@ function activeRobotIsReal() {
 // nothing. 1-Click and Bringup send this; the header shows it.
 function robotRunMode() {
   return activeRobotIsReal() ? "real" : "sim";
+}
+// The Sim MCU robot itself: bare_sim, or the user's own sim robot renamed from it. Not
+// the literal name -- a renamed sim robot is still sim (run-mode 🧪 Simulation, controller
+// `sim`), and the no-board banner used to call one "a real robot" while its 1-Click ran
+// and passed in sim (Sim MCU walkthrough, 2026-12-21).
+function isSimMcuRobot(s) {
+  if (activeRobotIsReal()) return false;
+  const st = s || state.status || {};
+  const bc = (st.config || {}).base_controller || {};
+  return state.robot_name === "bare_sim" || String(bc.name || "").toLowerCase() === "sim";
 }
 function syncSimForDesign() {
   const real = activeRobotIsReal();
@@ -1679,7 +1741,9 @@ async function noBoardSwitch(s) {
     }
   }
   if (!el) return;
-  const onSim = state.robot_name === "bare_sim";
+  // Sim by MODE, not by name: a sim robot the user renamed is still the Sim MCU robot
+  // (its 1-Click runs and passes in sim), and the banner used to call it "a real robot".
+  const onSim = isSimMcuRobot(s);
   if (absent && !onSim) {
     // A board robot with nothing plugged in: say what will happen rather than overriding.
     el.innerHTML = isGeneratedRobot(state.robot_name)
@@ -1690,9 +1754,10 @@ async function noBoardSwitch(s) {
         "Pick the <b>Sim MCU</b> robot (<code>bare_sim</code>) to try the stack without hardware.";
     el.hidden = false;
   } else if (absent && onSim) {
-    el.innerHTML = "⚠️ <b>No MCU board detected</b> — switched to the <b>Sim MCU</b> robot " +
-      "(<code>bare_sim</code>: the firmware running on this computer over micro-ROS, every simulated device, " +
-      "no pins), so 1-Click and Bringup work with nothing plugged in. Plug a board in to flash and run it" +
+    el.innerHTML = `⚠️ <b>No MCU board detected</b> — ${noBoardSwitchedFrom ? "switched to" : "this is"} ` +
+      `the <b>Sim MCU</b> robot (<code>${escapeHtml(state.robot_name)}</code>: the firmware running on this ` +
+      "computer over micro-ROS, every simulated device, no pins), so 1-Click and Bringup work with nothing " +
+      "plugged in. Plug a board in to flash and run it" +
       (noBoardSwitchedFrom ? ` (the robot then follows that board: <code>${escapeHtml(noBoardSwitchedFrom)}</code> ` +
         `if it is the same MCU, otherwise that MCU's bare robot)` : "") + ".";
     el.hidden = false;

@@ -714,7 +714,12 @@ function buOneClickState() {
   if (typeof window !== "undefined" && window.__syncRunOptions) window.__syncRunOptions();
   const st = $b("cockpit-bringup-state");
   if (st) st.textContent = bu.list.gate_ok ? "Bring-up: every bench step has passed."
-    : `Bring-up not complete -- the 1-Click will refuse: ${bu.list.missing.join("; ")}`;
+    : // Name the way out, not just the wall: the old copy ("the 1-Click will refuse: ...")
+      // left users to discover the override checkbox below or the bring-up tab by
+      // clicking Start and reading a refusal (pi5 walkthrough, 2026-12-21).
+      `Bring-up not complete (not done: ${bu.list.missing.join("; ")}). The 1-Click asks before ` +
+      `it starts -- tick "Run without a complete bring-up (at your own risk)" below to run ` +
+      `anyway, or finish the steps under Hardware Tests > Real-robot bring-up.`;
 }
 
 async function buOneClickGate() {

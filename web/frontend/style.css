@@ -46,6 +46,11 @@ body {
 :root { --console-reserve: 260px; }
 /* :has() is how a child's state reaches the ancestor that reserves for it. */
 body:has(.console-wrap.collapsed) { --console-reserve: 74px; }
+/* Hidden until something runs: the fixed dock must reserve nothing while it is
+   away (pi5 walkthrough, 2026-12-21 -- the folded dock covered the landing
+   page's lowest cards at scroll 0). Listed after :collapsed so a dock that is
+   both hidden and folded still reserves nothing. */
+body:has(.console-wrap.console-hidden) { --console-reserve: 0px; }
 
 .app-header {
   display: flex;
@@ -166,10 +171,6 @@ body:has(.console-wrap.collapsed) { --console-reserve: 74px; }
 .btn-danger { background: transparent; color: var(--accent-danger); border-color: #ef444450; margin-left: 8px; }
 .btn-danger:hover:not(:disabled) { background: #ef444414; }
 
-body.console-collapsed {
-  padding-bottom: 50px !important;
-}
-
 .console-wrap {
   position: fixed;
   bottom: 0; left: 0; right: 0;
@@ -180,6 +181,12 @@ body.console-collapsed {
   flex-direction: column;
   z-index: 1000;
   transition: height 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* The dock's away state: gone entirely, until openTerminal() reveals it. The
+   legacy body.console-collapsed padding hack went with it -- the reserve above
+   (:has) is the one source of the page's bottom margin now. */
+.console-wrap.console-hidden {
+  display: none;
 }
 .console-wrap.collapsed {
   height: 34px;

@@ -703,7 +703,20 @@ def stream_one_click_workflow(
         clearance: Optional[float] = Query(None, ge=0.0, le=2.0),
         inch: bool = True,
         inch_max: Optional[float] = Query(None, ge=0.1, le=2.0),
-        test_acc_clearance: Optional[float] = Query(None, ge=0.6, le=3.0)):
+        test_acc_clearance: Optional[float] = Query(None, ge=0.6, le=3.0),
+        # Attach instead of start: a page that reloaded (or a second tab) watches the
+        # run that is going or went, replayed from its first line. Nothing is started.
+        attach: bool = False):
+    if attach:
+        with _ONE_CLICK_LOCK:
+            state = _ONE_CLICK.get("state")
+            if state not in ("running", "finished"):
+                raise HTTPException(status_code=409, detail="No 1-Click run to attach to.")
+            meta = {"robot": _ONE_CLICK.get("robot"), "controller": _ONE_CLICK.get("controller"),
+                    "state": state, "exit_code": _ONE_CLICK.get("exit_code"),
+                    "verdict": _ONE_CLICK.get("verdict")}
+        return StreamingResponse(_one_click_attach_sse(meta), media_type="text/event-stream")
+
     params = load_params()
     selected_controller = controller or get_controller_name(params, "pico2")
     pipeline_script = os.path.join(REPO_ROOT, "scripts", "one_click_pipeline.py")
@@ -805,68 +818,171 @@ def stream_one_click_workflow(
     refusal = one_click_refusal()
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
+    scope = "topics_only" if (topics_only and no_drive_test) else ("topics_drive" if topics_only else "full")
     with _ONE_CLICK_LOCK:
         if _one_click_busy():
             raise HTTPException(status_code=409, detail="A 1-Click run is already in progress: Abort it first.")
         _ONE_CLICK["reserved_at"] = time.monotonic()
+        # The new run's record replaces the last one's: its own log and its own verdict,
+        # so a page attaching late replays THIS run and rebuilds ITS verdict.
+        _ONE_CLICK.update(state="starting", exit_code=None, lines=[], seq=0, dropped=0,
+                          started_at=time.time(), finished_at=None,
+                          robot=robot, controller=selected_controller,
+                          verdict={"scope": scope, "savedMap": saved_map or "",
+                                   "noNav2": bool(no_nav2), "explore": bool(explore),
+                                   "requireGoal": bool(require_goal),
+                                   "noDriveTest": bool(no_drive_test)})
 
     def event_generator():
-        proc = None
-        try:
-            # A bringup started from the Bringup tab is this backend's own child, and
-            # the pipeline cannot see it (robot_stack records only what a 1-Click run
-            # left). Started over one, the run brought up a second stack beside it:
-            # two micro-ROS agents fighting for the serial port, two rosbridges for
-            # 9090, and the run gone within a minute (browser, 2026-10-04). 1-Click
-            # replaces what is running, so it replaces this too -- and says so.
-            if bringup_runner.is_busy():
-                bringup_runner.kill()
-                msg = (">>> Stopped the bringup started from the Bringup tab: 1-Click starts its own, "
-                       "and two would fight over the board and the rosbridge port.")
-                yield f"event: output\ndata: {json.dumps({'line': msg})}\n\n"
-            start_line = (f">>> Starting One-Click Pipeline on robot: {robot or '<resolved from controller>'}, "
-                          f"controller: {selected_controller} "
-                          f"(distro: {d_str}, mode: {m_str}, explore: {'on' if explore else 'off'}"
-                          + (f", world: {world}" if world else "")
-                          + f", auto-update: {'on' if auto_update else 'off'})")
-            yield f"event: output\ndata: {json.dumps({'line': start_line})}\n\n"
-            # Every option the run was given, as the pipeline receives it.
-            opts_line = ">>> Options: " + " ".join(shlex.quote(x) for x in cmd[3:])
-            yield f"event: output\ndata: {json.dumps({'line': opts_line})}\n\n"
-            # Its own process group, so Stop can signal the run and everything it
-            # started in that group -- and nothing else.
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                    start_new_session=True)
-            with _ONE_CLICK_LOCK:
-                _ONE_CLICK["proc"] = proc
-                _ONE_CLICK["reserved_at"] = None
-            for line in iter(proc.stdout.readline, ""):
-                if not line:
-                    break
-                yield f"event: output\ndata: {json.dumps({'line': line.rstrip()})}\n\n"
-            proc.wait()
-            yield f"event: done\ndata: {json.dumps({'exit_code': proc.returncode})}\n\n"
-        finally:
-            with _ONE_CLICK_LOCK:
-                _ONE_CLICK["reserved_at"] = None
-            # The browser went away mid-run (Stop, a closed tab, a dropped link).
-            # Nobody reads the output any more, so the run would block on a full
-            # pipe part-way through -- possibly with Nav2 still driving. A robot
-            # nobody is watching stops.
-            if proc is not None and proc.poll() is None:
-                _stop_one_click()
+        # The run belongs to the server from here on, not to this stream: these lines
+        # open its log, the pipeline starts in its own session, and a reader thread
+        # drains it into the run's buffer whether or not a browser is reading. A tab
+        # that closes, refreshes or drops its link takes only its copy of the output
+        # with it -- the mission goes on, and Stopping is explicit
+        # (POST /api/workflow/one-click/stop). (pi5 walkthrough, 2026-12-21: killing
+        # the orphaned browser that started a run stopped a real robot mid-mission,
+        # exit 130 -- the old design stopped the run on disconnect because a client
+        # that stops reading would block it on a full pipe.)
+        # A bringup started from the Bringup tab is this backend's own child, and
+        # the pipeline cannot see it (robot_stack records only what a 1-Click run
+        # left). Started over one, the run brought up a second stack beside it:
+        # two micro-ROS agents fighting for the serial port, two rosbridges for
+        # 9090, and the run gone within a minute (browser, 2026-10-04). 1-Click
+        # replaces what is running, so it replaces this too -- and says so.
+        if bringup_runner.is_busy():
+            bringup_runner.kill()
+            _one_click_append("> Stopped the bringup started from the Bringup tab: 1-Click starts its own, "
+                              "and two would fight over the board and the rosbridge port.")
+        start_line = (f">>> Starting One-Click Pipeline on robot: {robot or '<resolved from controller>'}, "
+                      f"controller: {selected_controller} "
+                      f"(distro: {d_str}, mode: {m_str}, explore: {'on' if explore else 'off'}"
+                      + (f", world: {world}" if world else "")
+                      + f", auto-update: {'on' if auto_update else 'off'})")
+        _one_click_append(start_line)
+        # Every option the run was given, as the pipeline receives it.
+        _one_click_append(">>> Options: " + " ".join(shlex.quote(x) for x in cmd[3:]))
+        _one_click_spawn(cmd)
+        yield from _one_click_sse(0)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
-# The 1-Click run the stream above started, so Stop has something to signal.
-# The page's Stop button used to abort only its own fetch: the badge said
-# "Aborted" while the pipeline went on flashing, bringing up and driving.
-_ONE_CLICK = {"proc": None, "reserved_at": None}
+# The 1-Click run the SERVER owns. The stream that started it only watches: the
+# pipeline is a child of this process in its own session, its output is drained
+# into the buffer below whether or not a browser is reading, and nothing about a
+# client's departure touches the run (pi5 walkthrough, 2026-12-21: the orphaned
+# browser of a previous session died and took a moving robot's mission with it,
+# exit 130). Stopping is explicit -- POST /api/workflow/one-click/stop -- and a
+# reloaded page re-attaches with ?attach=true, replaying the run from its first
+# line. The record outlives the run until the next start, so a page that reloads
+# after a mission still sees how it ended.
+_ONE_CLICK = {
+    "proc": None,             # the pipeline process (its own session), while it lives
+    "reserved_at": None,      # a start accepted but not yet spawned (time.monotonic)
+    "state": "idle",          # idle | starting | running | finished
+    "exit_code": None,        # the finished run's exit code (130: interrupted)
+    "lines": [],              # the run's output, oldest first (capped at _ONE_CLICK_BUFFER)
+    "seq": 0,                 # lines appended in total; a tailer sends from its position on
+    "dropped": 0,             # lines the cap dropped from the front
+    "started_at": None,
+    "finished_at": None,
+    "robot": None,
+    "controller": None,
+    "verdict": None,          # the run's options, for a late page to rebuild the verdict
+}
 _ONE_CLICK_LOCK = threading.Lock()
+# Notified on every appended line and on the run's end, so a tailer waits on the run
+# itself instead of polling it.
+_ONE_CLICK_COND = threading.Condition(_ONE_CLICK_LOCK)
 # A reservation whose stream never began (the client went away before the first byte) must
 # not hold the slot for ever; a real start replaces it with the process within a second.
 _RESERVE_S = 30.0
+# The buffer's cap: a chatty flash log must not grow the server's memory without end.
+# A tailer that falls this far behind joins from the oldest line it can get.
+_ONE_CLICK_BUFFER = 20000
+
+
+def _one_click_append(line: str):
+    """One line of the run's log, for every tailer that has not read it yet."""
+    with _ONE_CLICK_COND:
+        _ONE_CLICK["lines"].append(line)
+        _ONE_CLICK["seq"] += 1
+        if len(_ONE_CLICK["lines"]) > _ONE_CLICK_BUFFER:
+            del _ONE_CLICK["lines"][0]
+            _ONE_CLICK["dropped"] += 1
+        _ONE_CLICK_COND.notify_all()
+
+
+def _one_click_spawn(cmd):
+    """Start the pipeline and drain it in the background: its output lands in the run's
+    buffer whether or not a browser is watching, so a disconnect can never block the run
+    on a full pipe -- the old design's reason to stop a run whose stream went away."""
+    # Its own process group, so Stop can signal the run and everything it
+    # started in that group -- and nothing else.
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            bufsize=1, start_new_session=True)
+    with _ONE_CLICK_LOCK:
+        _ONE_CLICK["proc"] = proc
+        _ONE_CLICK["state"] = "running"
+        _ONE_CLICK["reserved_at"] = None
+        _ONE_CLICK_COND.notify_all()
+
+    def drain():
+        try:
+            for line in iter(proc.stdout.readline, ""):
+                if not line:
+                    break
+                _one_click_append(line.rstrip("\n"))
+        finally:
+            rc = proc.wait()
+            with _ONE_CLICK_COND:
+                # Only this run's drain ends the record: a start that replaced this
+                # process owns the record now.
+                if _ONE_CLICK.get("proc") is proc:
+                    _ONE_CLICK["exit_code"] = rc
+                    _ONE_CLICK["state"] = "finished"
+                    _ONE_CLICK["finished_at"] = time.time()
+                _ONE_CLICK_COND.notify_all()
+
+    threading.Thread(target=drain, daemon=True, name="one-click-drain").start()
+    return proc
+
+
+def _one_click_sse(from_seq: int = 0):
+    """The run's output as SSE frames from line `from_seq` on, then its verdict.
+
+    A client that goes away here takes its copy of the stream with it and nothing
+    else: the run and its buffer are the server's. `done` carries the exit code,
+    so a reloaded page rebuilds the badge and the verdict from the replay."""
+    pos = from_seq
+    while True:
+        with _ONE_CLICK_LOCK:
+            base = _ONE_CLICK["dropped"]
+            chunk = list(_ONE_CLICK["lines"][max(pos - base, 0):])
+            if chunk:
+                pos += len(chunk)
+            finished = _ONE_CLICK["state"] == "finished"
+            exit_code = _ONE_CLICK["exit_code"]
+        for line in chunk:
+            yield f"event: output\ndata: {json.dumps({'line': line})}\n\n"
+        if chunk:
+            continue
+        if finished:
+            yield f"event: done\ndata: {json.dumps({'exit_code': exit_code})}\n\n"
+            return
+        with _ONE_CLICK_COND:
+            # A short wait: a line or the end wakes it at once; the timeout only keeps
+            # a silent run's stream alive for a proxy that watches for bytes.
+            _ONE_CLICK_COND.wait(timeout=0.5)
+        yield ": ping\n\n"
+
+
+def _one_click_attach_sse(meta: dict):
+    """Where the run stands for a page attaching late, then its whole log: the meta
+    event names the run's robot and options, so the page can decide whether this is
+    its run and rebuild the verdict when the replay ends."""
+    yield f"event: meta\ndata: {json.dumps(meta)}\n\n"
+    yield from _one_click_sse(0)
 
 
 def _one_click_running() -> bool:
@@ -886,6 +1002,28 @@ def one_click_busy() -> bool:
     """For the other routes (the tool): is a 1-Click run going or starting?"""
     with _ONE_CLICK_LOCK:
         return _one_click_busy()
+
+
+@app.get("/api/workflow/one-click/status")
+def one_click_status():
+    """Where the 1-Click run stands -- for a page that reloaded: the run is the server's,
+    so its state outlives the tab that started it. `lines` is how much of its log the
+    server still holds for a re-attaching page."""
+    with _ONE_CLICK_LOCK:
+        proc = _ONE_CLICK.get("proc")
+        running = proc is not None and proc.poll() is None
+        at = _ONE_CLICK.get("reserved_at")
+        return {
+            "busy": running or (at is not None and time.monotonic() - at < _RESERVE_S),
+            "running": running,
+            "state": _ONE_CLICK.get("state", "idle"),
+            "exit_code": _ONE_CLICK.get("exit_code"),
+            "started_at": _ONE_CLICK.get("started_at"),
+            "finished_at": _ONE_CLICK.get("finished_at"),
+            "lines": _ONE_CLICK.get("seq", 0),
+            "robot": _ONE_CLICK.get("robot"),
+            "controller": _ONE_CLICK.get("controller"),
+        }
 
 
 def one_click_refusal():

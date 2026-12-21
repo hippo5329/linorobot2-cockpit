@@ -336,11 +336,10 @@ function initWorkflowSetup() {
 
 // Call initWorkflowSetup on DOM ready
 if (document.readyState === "loading") {
+  // The Output console starts folded away (console-hidden): open, it took a third of
+  // the viewport for an empty box, and even folded it covered the page's lowest cards.
+  // openTerminal() reveals and unfolds it the moment anything runs.
   document.addEventListener("DOMContentLoaded", initWorkflowSetup);
-  // The Output console starts folded to its one-line bar: open, it takes a
-  // third of the viewport for an empty box. openTerminal() unfolds it the
-  // moment anything runs.
-  document.addEventListener("DOMContentLoaded", () => toggleConsole(true));
   // The header's once-only settings rows fold behind one button; the choice
   // is remembered per browser and starts folded.
   document.addEventListener("DOMContentLoaded", () => {
@@ -989,6 +988,15 @@ function oneClickStartError(status, bodyText) {
   return detail || `HTTP ${status}`;
 }
 
+// The map as the user knows it: the container's own workspace path (/ws/maps/...) is
+// stripped to maps/<name> -- the gallery lists the same map by name, and an absolute
+// container path in the verdict meant nothing to anyone outside the container (Sim MCU
+// walkthrough, 2026-12-21). The pipeline prints maps/<name> since; this keeps an old
+// transcript's line from leaking the path anyway.
+function oneClickMapName(p) {
+  return String(p || "").replace(/^\/ws\//, "");
+}
+
 // What the run did, from the options it was given and the pipeline's own last lines -- not
 // "Map saved and Nav2 verified" after a topics-only check, nor "Flashing failed" after a
 // failed goal. `lines` is the run's output; the pipeline lists its failures after
@@ -1001,7 +1009,7 @@ function oneClickVerdict(o, exitCode, lines) {
     const parts = [];
     const saved = lines.map((l) => /MAP SAVED: (.+)$/.exec(l)).filter(Boolean).pop();
     if (o.savedMap) parts.push(`navigated on the saved map ${o.savedMap}`);
-    else if (saved) parts.push(`map saved (${saved[1].trim()})`);
+    else if (saved) parts.push(`map saved (${oneClickMapName(saved[1].trim())})`);
     if (o.noNav2) parts.push("Nav2 skipped (SLAM only)");
     else if (o.explore && !o.savedMap) parts.push("frontier exploration finished");
     else parts.push(o.requireGoal ? "the goal was reached" : "Nav2 goal verified");
@@ -1061,6 +1069,9 @@ function initCockpitDashboard() {
   const mapsContainer = document.getElementById("cockpit-maps-container");
 
   let activePipelineAbort = null;
+  // Whether the page shows a run as going (Start disabled, Abort up). A restored
+  // terminal state or a robot switch must not touch a run's buttons mid-mission.
+  let runUiActive = false;
 
   // --- 1. Load Parameters ---
   async function loadParams() {
@@ -1297,6 +1308,9 @@ function initCockpitDashboard() {
     if (seenRobot !== null && key !== seenRobot) {
       const skip = $w("cockpit-skip-bringup");
       if (skip) skip.checked = false;
+      // The robot changed: the last run's terminal state belongs to the robot just
+      // left, not to this page (pi5 walkthrough, 2026-12-21).
+      resetPipelineBanner();
       if (typeof buRefresh === "function") buRefresh();
     }
     seenRobot = key;
@@ -1317,6 +1331,7 @@ function initCockpitDashboard() {
   const btnHdrAbort = document.getElementById("btn-header-abort-pipeline");
 
   function setRunUi(running) {
+    runUiActive = running;
     if (btnOneClick) btnOneClick.disabled = running;
     if (btnHdrDeploy) btnHdrDeploy.disabled = running;
     if (btnHdrDeployText) btnHdrDeployText.innerHTML = running ? "<strong>Running...</strong>" : "<strong>Start 1-Click</strong>";
@@ -1343,6 +1358,107 @@ function initCockpitDashboard() {
     notStarted(why);
     if (typeof showActionBanner === "function") {
       showActionBanner("1-Click not started", `${why} (11. Operations)`);
+    }
+  }
+
+  // The last run's terminal state belongs to the page that watched it: a verdict from
+  // another robot must not sit on this one (pi5 walkthrough, 2026-12-21). A run in
+  // progress keeps its badge until it ends.
+  function resetPipelineBanner() {
+    if (runUiActive) return;
+    setBadge("pill-unknown", "Ready");
+    if (pipelineMsg) pipelineMsg.textContent = "";
+    if (batterySag) { batterySag.textContent = ""; batterySag.hidden = true; }
+  }
+
+  // Reads the run's SSE stream: every line into the console and the run's memory, the
+  // verdict when it ends. Shared by Start and by a page that reloaded and is re-attaching
+  // to the run the server owns -- the tab that started a mission is not the only tab
+  // allowed to watch it (pi5 walkthrough, 2026-12-21).
+  async function readOneClickStream(res, verdictOpts) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    // flash_mcu.py prints one "NEXT ACTION: ..." line when a flash fails; it
+    // becomes the banner instead of "see terminal for recovery instructions".
+    let nextAction = "";
+    const outLines = [];
+    let meta = null;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const frames = buf.split("\n\n");
+      buf = frames.pop();
+      for (const frame of frames) {
+        const evMatch = frame.match(/^event: (.+)$/m);
+        const dataMatch = frame.match(/^data: (.+)$/m);
+        if (!dataMatch) continue;
+        const evType = evMatch ? evMatch[1] : "output";
+        try {
+          const payload = JSON.parse(dataMatch[1]);
+          if (evType === "meta") {
+            // Where the run stands for a page that attached late (its robot, its
+            // options): the verdict below is rebuilt from them.
+            meta = payload;
+          } else if (evType === "output") {
+            logLine(payload.line);
+            outLines.push(payload.line || "");
+            if (outLines.length > 400) outLines.splice(0, outLines.length - 400);
+            const na = /NEXT ACTION: (.+)$/.exec(payload.line || "");
+            if (na) nextAction = na[1].trim();
+            if (batterySag && /BATTERY(_SAG:| worst)/.test(payload.line || "")) {
+              batterySag.textContent = oneClickBatterySag(outLines);
+              batterySag.hidden = !batterySag.textContent;
+            }
+          } else if (evType === "done") {
+            const code = payload.exit_code;
+            logLine(`[pipeline] Mission finished with exit code ${code}`);
+            if (code !== 0 && nextAction) {
+              showActionBanner(`Flashing failed. Next: ${nextAction}`, "The full recovery steps are in the Output console.");
+            }
+            setBadge(code === 0 ? "pill-ok" : "pill-off", code === 0 ? "PASSED" : `FAILED (${code})`);
+            const verdict = oneClickVerdict(verdictOpts || (meta && meta.verdict) || {}, code, outLines);
+            if (pipelineMsg) pipelineMsg.textContent = verdict;
+            if (code !== 0) showToast(verdict, 9000);
+          }
+        } catch {}
+      }
+    }
+    return outLines;
+  }
+
+  // The run is the server's, not the tab that started it: after a reload (or on a second
+  // tab) the page asks where the run stands and re-attaches to its output -- a closed tab
+  // no longer ends the mission (pi5 walkthrough, 2026-12-21: killing the orphaned browser
+  // that started a run stopped a real robot mid-mission). A finished run's transcript and
+  // verdict replay the same way, so the terminal state survives the reload too.
+  async function restoreLastRun() {
+    let st;
+    try {
+      const r = await fetch("/api/workflow/one-click/status");
+      if (!r.ok) return;
+      st = await r.json();
+    } catch { return; }
+    if (!st || st.state === "idle" || !st.lines) return;
+    if (st.robot && state.robot_name && st.robot !== state.robot_name) return;
+    const live = !!st.running;
+    if (live) {
+      setRunUi(true);
+      setBadge("pill-ok", "Running...");
+      if (pipelineMsg) pipelineMsg.textContent = "Re-attached to the 1-Click run in progress...";
+    }
+    try {
+      openTerminal("One-Click Pipeline");
+      const res = await fetch("/api/workflow/one-click/stream?attach=true");
+      if (!res.ok || !res.body) return;
+      await readOneClickStream(res, null);
+      if (live) setRunUi(false);
+      loadMaps();
+    } catch {
+      // The stream broke: the run goes on without a watcher; a reload re-attaches.
+      if (live) setRunUi(false);
+      logLine("[pipeline] Lost the re-attached run's output; the run goes on. Reload to watch it again.");
     }
   }
 
@@ -1476,11 +1592,11 @@ function initCockpitDashboard() {
 
     const abortCtrl = new AbortController();
     activePipelineAbort = abortCtrl;
-    // flash_mcu.py prints one "NEXT ACTION: ..." line when a flash fails; it
-    // becomes the banner instead of "see terminal for recovery instructions".
-    let nextAction = "";
-    const outLines = [];
     hideActionBanner();
+    // The verdict's options: what this run was asked to do, so the verdict follows the
+    // options and no success reads "Map saved and Nav2 verified" after a topics-only check.
+    const verdictOpts = { ...optIn, savedMap: mapSource === "saved" && scope === "full" ? optIn.savedMap : "",
+                          explore: usesExplore, noNav2 };
 
     try {
       const distroSel = $w("hdr-distro-select");
@@ -1507,54 +1623,15 @@ function initCockpitDashboard() {
         notStarted(why);
         return;
       }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const frames = buf.split("\n\n");
-        buf = frames.pop();
-        for (const frame of frames) {
-          const evMatch = frame.match(/^event: (.+)$/m);
-          const dataMatch = frame.match(/^data: (.+)$/m);
-          if (!dataMatch) continue;
-          const evType = evMatch ? evMatch[1] : "output";
-          try {
-            const payload = JSON.parse(dataMatch[1]);
-            if (evType === "output") {
-              logLine(payload.line);
-              outLines.push(payload.line || "");
-              if (outLines.length > 400) outLines.splice(0, outLines.length - 400);
-              const na = /NEXT ACTION: (.+)$/.exec(payload.line || "");
-              if (na) nextAction = na[1].trim();
-              if (batterySag && /BATTERY(_SAG:| worst)/.test(payload.line || "")) {
-                batterySag.textContent = oneClickBatterySag(outLines);
-                batterySag.hidden = !batterySag.textContent;
-              }
-            } else if (evType === "done") {
-              const code = payload.exit_code;
-              logLine(`[pipeline] Mission finished with exit code ${code}`);
-              if (code !== 0 && nextAction) {
-                showActionBanner(`Flashing failed. Next: ${nextAction}`, "The full recovery steps are in the Output console.");
-              }
-              setBadge(code === 0 ? "pill-ok" : "pill-off", code === 0 ? "PASSED" : `FAILED (${code})`);
-              const verdict = oneClickVerdict({ ...optIn, savedMap: mapSource === "saved" && scope === "full" ? optIn.savedMap : "",
-                                                explore: usesExplore, noNav2 }, code, outLines);
-              if (pipelineMsg) pipelineMsg.textContent = verdict;
-              if (code !== 0) showToast(verdict, 9000);
-            }
-          } catch {}
-        }
-      }
+      await readOneClickStream(res, verdictOpts);
     } catch (e) {
       if (e.name === "AbortError") {
         logLine("[pipeline] Aborted by user.");
       } else {
         logLine("[pipeline error] " + e.message);
         setBadge("pill-off", "Connection lost");
-        if (pipelineMsg) pipelineMsg.textContent = `Lost the run's output: ${e.message}. The run may still be going: Abort stops it.`;
+        // The run is the server's: losing this page's stream does not stop it.
+        if (pipelineMsg) pipelineMsg.textContent = `Lost the run's output: ${e.message}. The run goes on without a watcher: Abort stops it, a reload re-attaches.`;
       }
     }
   }
@@ -1610,6 +1687,7 @@ function initCockpitDashboard() {
   // Initial loads
   loadParams();
   loadMaps();
+  restoreLastRun();
 }
 
 document.addEventListener("DOMContentLoaded", initCockpitDashboard);

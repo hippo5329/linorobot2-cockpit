@@ -54,6 +54,20 @@ LOG_ROOT = os.path.join(REPO_ROOT, "logs")
 LOG_DIR = os.path.join(LOG_ROOT, RUN_ID)
 
 
+def user_map_path(path: str) -> str:
+    """A map path as the user knows it. Inside the maps directory it reads
+    `maps/<name>` -- the Saved Maps gallery lists the same map by that name --
+    instead of the container's own absolute path (/ws/maps/...), which meant
+    nothing to anyone reading the transcript outside the container (Sim MCU
+    walkthrough, 2026-12-21). Anything else is shown as given."""
+    p = os.path.abspath(path or "")
+    maps = os.path.abspath(cockpit_paths.maps_dir())
+    if p == maps or p.startswith(maps + os.sep):
+        rel = os.path.relpath(p, maps)
+        return "maps" if rel == "." else os.path.join("maps", rel)
+    return path
+
+
 class ProgressLog:
     """logs/<run>/progress.log: where a 1-Click run is, with times, and that it is still moving.
 
@@ -3440,7 +3454,7 @@ def main():
             return 0
 
         if args.map:
-            print(f"\n[MAP] Navigated on the saved map {args.map}; there is no new map to save.")
+            print(f"\n[MAP] Navigated on the saved map {user_map_path(args.map)}; there is no new map to save.")
         elif not slam_ran:
             # A robot with no scan source skipped SLAM: there is no map, and asking the
             # saver for one failed a run that did everything it could.
@@ -3454,7 +3468,7 @@ def main():
             save_res = run_ros(f"ros2 run nav2_map_server map_saver_cli -f {args.map_output} "
                                f"--ros-args -p save_map_timeout:=15.0", timeout=30, distro=args.distro)
             if save_res.returncode == 0:
-                print(f"🎉 MAP SAVED: {args.map_output}.yaml / .pgm")
+                print(f"🎉 MAP SAVED: {user_map_path(args.map_output)}.yaml / .pgm")
             else:
                 print(f"⚠️ Map saver returned {save_res.returncode}: {save_res.stdout} {save_res.stderr}")
                 failures.append(f"Map saver: exit {save_res.returncode}")
