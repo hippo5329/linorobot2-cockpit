@@ -1,9 +1,11 @@
 """The flash refuses a W config on a board whose radio did not answer, and the other way.
 
-Every RP2 image is built from a W env, so every RP2 board enumerates as a W and
-arduino-pico assumes one when it cannot tell. Given the same image, a Pico 2 W answered
-cyw43439r5 and a plain Pico 2 answered noanswer(-6) -- the only evidence there is. A
-config that disagrees with it is a mix-up.
+The banner's radio= field is the only evidence. A W image (picow, pico2w, xrp)
+reports the CYW43 chip when it answers over its SPI link, and none/noanswer when
+it does not; a plain image (pico, pico2) is built without -D HAS_WIFI and emits
+no radio= field at all. Measured 2026-10-13: given the same image, a Pico 2 W
+answered cyw43439r5 and a plain Pico 2 answered noanswer(-6). A config that
+disagrees with that evidence is a mix-up.
 """
 import os
 import sys

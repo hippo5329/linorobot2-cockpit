@@ -346,15 +346,19 @@ jobs:
         # also the one that will go red first if anyone adds a publisher or a
         # global -- which is the point of having it here. See the release
         # workflow's matrix for what closed the gap.
-        # The RP2 half is the W envs now, and they are what the releases ship.
-        # A Pico W is an RP2040 and a Pico 2 W is an RP2350, so a W image runs
-        # on a non-W board -- verified on a plain Pico 2 on 2026-09-20: the
-        # radio is compiled in but nothing touches the CYW43 unless Wi-Fi is
-        # wanted AND an AP list exists. The non-W envs stay in the matrix so
-        # they keep compiling, but nothing is built from them.
+        # The RP2 family is four envs per distro now, and all four ship. A
+        # plain Pico / Pico 2 is built from [env:pico] / [env:pico2], which
+        # do NOT define -D HAS_WIFI: no Wi-Fi, syslog or OTA code is compiled
+        # and the board enumerates as its own silicon (Pico / Pico 2, never
+        # Pico W / Pico 2 W). The W boards ([env:picow] / [env:pico2w]) carry
+        # the CYW43 and build with -D HAS_WIFI. Every one of them is built and
+        # published per distro, so a link error in any of them goes red here
+        # rather than during a release.
         env: [esp32, esp32s3, pico, pico2, picow, pico2w,
-              esp32_lyrical, esp32s3_lyrical, picow_lyrical, pico2w_lyrical,
-              esp32_rolling, esp32s3_rolling, picow_rolling, pico2w_rolling]
+              esp32_lyrical, esp32s3_lyrical, pico_lyrical, pico2_lyrical,
+              picow_lyrical, pico2w_lyrical,
+              esp32_rolling, esp32s3_rolling, pico_rolling, pico2_rolling,
+              picow_rolling, pico2w_rolling]
         design: [default]
         # The SparkFun XRP Controller runs the Pico 2 W image; its own reference
         # (motors GP32-35, IMU GP38/39, VIN GP46) is compiled into that image as

@@ -63,10 +63,23 @@ def classify_usb(vid: str, pid: str, product: str = "") -> tuple:
 
     if vid == "2e8a":
         # The RP2 is the USB device itself, in the application and in BOOTSEL
-        # alike, so the pid names the silicon outright.
+        # alike, so the pid names the silicon outright. The W boards carry a
+        # CYW43 and enumerate under their OWN pid when running our firmware:
+        # a Pico W is 2e8a:f00a and a Pico 2 W is 2e8a:f00f (platform-raspberrypi
+        # sets usb_pid 0xF00A / 0xF00F and -DPICO_CYW43_SUPPORTED on those two
+        # boards only). The plain Pico is 2e8a:000a and the plain Pico 2 is
+        # 2e8a:000f -- the same pid as the RP2350's BOOTSEL ROM, so THAT one
+        # pid cannot say BOOTSEL from a running Pico 2, and a plain board in
+        # BOOTSEL cannot be told from a W one until it runs. The family stays
+        # the silicon -- the guard reasons about pico vs pico2, never the
+        # radio -- but the label names the exact variant when the bus can.
         if pid in ("000f", "0005", "f00f") or "pico 2" in prod or "rp2350" in prod:
+            if pid == "f00f" or "pico 2 w" in prod or "pico 2w" in prod:
+                return ("pico2", "Raspberry Pi Pico 2 W (RP2350)", True)
             return ("pico2", "Raspberry Pi Pico 2 (RP2350)", True)
-        if pid in ("0003", "000a") or "pico" in prod or "rp2040" in prod:
+        if pid in ("0003", "000a", "f00a") or "pico" in prod or "rp2040" in prod:
+            if pid == "f00a" or "pico w" in prod:
+                return ("pico", "Raspberry Pi Pico W (RP2040)", True)
             return ("pico", "Raspberry Pi Pico (RP2040)", True)
         # An RP2 we do not have a pid for: still an RP2 board, but which one is
         # a guess, so it must not be grounds to refuse a flash.

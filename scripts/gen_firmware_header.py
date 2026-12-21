@@ -788,18 +788,20 @@ def generate_header(params, secrets, controller_name, no_embed_secrets=False, di
     # config used to compile a binary with no radio support at all -- and that
     # binary could then never be switched to udp4 by writing to the env.
     mcu = str(tgt.get("mcu") or tgt.get("pio_env") or controller_name or "").lower()
-    # Which SILICON could carry a radio. The RP2 family is in here now because
-    # the RP2 images are built from the W envs (picow, pico2w) while the design
-    # still assumes non-W hardware: the credentials and the syslog/OTA settings
-    # belong in every RP2 header so that entering an AP list is all it takes to
-    # turn Wi-Fi on, with no rebuild.
+    # Which silicon could carry a radio: the ESP32 family (every build compiles
+    # the radio in, so one image serves the serial and the udp4 robot) and the
+    # RP2 W boards -- picow, pico2w and the XRP's RM2. The PLAIN pico / pico2
+    # are NOT in here: they are built from [env:pico] / [env:pico2], which do
+    # not define -D HAS_WIFI, so no Wi-Fi / syslog / OTA code is compiled and a
+    # credential in their header could never be used. Keeping them out stops the
+    # header from promising a radio the image does not have.
     #
-    # What stops a non-W build from trying to compile WiFi.h is NOT this flag.
-    # It is `USE_WIFI`, which the W PlatformIO envs define and the plain ones do
-    # not -- see wifis.h / syslog.h / ota.cpp. The header supplies the
+    # What stops a non-W build from trying to compile WiFi.h is the BUILD flag,
+    # not this: wifis.h / syslog.h / ota.h gate on `HAS_WIFI`, which the W
+    # PlatformIO envs define and the plain ones do not. The header supplies the
     # credentials; the build flag says whether this image has a radio at all.
-    wifi_capable = mcu.startswith("esp32") or mcu.startswith("pico") or \
-        controller_name in ("gendrv", "esp32", "esp32_wifi", "esp32s3")
+    wifi_capable = mcu.startswith("esp32") or mcu.startswith(("picow", "pico2w")) or \
+        mcu == "xrp" or controller_name in ("gendrv", "esp32", "esp32_wifi", "esp32s3")
     if has_wifi or wifi_capable:
         # Load credentials exclusively from gitignored secrets.yaml (or secrets.yaml.example template)
         wifi_secrets = secrets.get("wifi", {})
@@ -1055,9 +1057,11 @@ def bare_mcu_params(mcu: str) -> dict:
                 # A bare module still has its onboard LED, and simulation mode drives
                 # the real one: a board on a bench should blink out of the box.
                 # Everything else stays N/C.
-                # A W board's LED is on the CYW43, which arduino-pico drives as
-                # pin 64 (PIN_LED); the same image on a non-W Pico maps 64 to
-                # GP25, so the W default lights both. (It was 32: no such GPIO.)
+                # A W board's onboard LED hangs off its CYW43, which
+                # arduino-pico drives as pin 64 (PIN_LED); a plain Pico's LED is
+                # GP25. The images are split now, so each variant's own image
+                # gets its own board's LED -- plain pico/pico2 use 25, the W
+                # boards 64. (It was 32: no such GPIO.)
                 "led": {"pico": 25, "pico2": 25, "picow": 64, "pico2w": 64,
                         "xrp": 64,  # the XRP's status LED is on the radio module's GPIO0, as on a W
                         "esp32": 2, "esp32s3": 48,

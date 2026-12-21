@@ -412,11 +412,16 @@ def env_digest(params_path: str, secrets_path: str, app: str = None,
 def stamp_for(env_name: str, port: str, prebuilt_dir: str = None) -> dict:
     """The stamp for this port, under whichever env the flasher wrote it.
 
-    A prebuilt profile carries its own pio_env: 'pico2-jazzy' is the pico2w image
-    (it runs on both boards), so flash_mcu.py records pico2w_<port> while the
-    pipeline probes as 'pico2'. Measured 2026-09-25: every Start 1-Click read
-    "this host has no record of flashing it" a minute after writing that record,
-    and reflashed a board already running the build."""
+    A prebuilt profile carries its own pio_env in its manifest, and the flasher
+    records the stamp under that env while the pipeline probes under the board
+    name. They used to diverge for the whole RP2 family -- 'pico2-jazzy' was the
+    pico2w image, run on both boards -- so the stamp was looked up under the
+    manifest's pio_env as well. The family is four images now and each profile's
+    pio_env matches its board name, so the fallback rarely fires; it stays for
+    the one board whose probe name and image env still differ (the XRP runs the
+    pico2w image). Measured 2026-09-25: every Start 1-Click read "this host has
+    no record of flashing it" a minute after writing that record, and reflashed
+    a board already running the build."""
     stamp = read_stamp(env_name, port)
     if stamp or not prebuilt_dir:
         return stamp

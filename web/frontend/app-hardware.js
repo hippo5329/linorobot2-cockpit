@@ -1636,16 +1636,35 @@ function applyDetectedMcu(sug, data) {
   }
   const mcuEl = document.getElementById("cfg-mcu");
   if (mcuEl && sug.mcu) {
-    const hasOption = Array.from(mcuEl.options).some(o => o.value === sug.mcu);
-    // pico2 vs pico2w (and esp32 vs gendrv) cannot be told apart over USB, so a
-    // wireless or board-specific variant already chosen is never downgraded to
-    // the family the VID:PID names.
-    const variantOf = { pico2: ["pico2", "pico2w"], pico: ["pico", "picow"],
-                        esp32: ["esp32", "gendrv"], esp32s3: ["esp32s3"] };
-    const family = variantOf[sug.mcu] || [sug.mcu];
-    if (hasOption && !family.includes(mcuEl.value)) {
-      mcuEl.value = sug.mcu;
-      mcuEl.dispatchEvent(new Event("change"));
+    // A Pico W / Pico 2 W enumerates under its OWN usb_pid (2e8a:f00a /
+    // 2e8a:f00f) and the probe's chip label names it, so a running W board is
+    // adopted as its exact variant: the plain pico/pico2 envs carry no radio,
+    // so picking plain for a W board would hide the Wi-Fi transport and OTA it
+    // can use. In BOOTSEL -- or behind a serial bridge -- only the silicon is
+    // knowable (a plain Pico and a Pico W both read as "Pico (RP2040)" there),
+    // so a W variant already chosen is never downgraded to the family the
+    // VID:PID names.
+    const chip = (sug.chip || "").toLowerCase();
+    let target = sug.mcu;
+    let exact = false;
+    if (/pico 2 w/.test(chip)) { target = "pico2w"; exact = true; }
+    else if (/pico w/.test(chip)) { target = "picow"; exact = true; }
+    const hasOption = Array.from(mcuEl.options).some(o => o.value === target);
+    if (hasOption) {
+      if (exact) {
+        if (mcuEl.value !== target) {
+          mcuEl.value = target;
+          mcuEl.dispatchEvent(new Event("change"));
+        }
+      } else {
+        const variantOf = { pico2: ["pico2", "pico2w"], pico: ["pico", "picow"],
+                            esp32: ["esp32", "gendrv"], esp32s3: ["esp32s3"] };
+        const family = variantOf[target] || [target];
+        if (!family.includes(mcuEl.value)) {
+          mcuEl.value = target;
+          mcuEl.dispatchEvent(new Event("change"));
+        }
+      }
     }
   }
   syncMcuSerialSettings();

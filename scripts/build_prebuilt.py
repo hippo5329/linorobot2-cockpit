@@ -5,8 +5,11 @@ build_prebuilt.py — produce the ready-to-flash images in firmware/prebuilt/.
 Simulation-mode images, one per MCU per ROS 2 distribution, so a user can bring a
 board up without installing a toolchain at all:
 
-    pico2    RP2350, micro-ROS over USB serial
-    pico     RP2040, micro-ROS over USB serial
+    pico     RP2040, micro-ROS over USB serial, NO radio (enumerates as Pico)
+    picow    RP2040 + CYW43, micro-ROS over USB serial; Wi-Fi for syslog/OTA
+    pico2    RP2350, micro-ROS over USB serial, NO radio (enumerates as Pico 2)
+    pico2w   RP2350 + CYW43, micro-ROS over USB serial; Wi-Fi for syslog/OTA;
+             also the image the SparkFun XRP Controller runs
     esp32    ESP32, serial or udp4 — whichever the env partition asks for
     esp32s3  ESP32-S3, native USB CDC, serial or udp4
 
@@ -15,13 +18,25 @@ DevKit run the SAME esp32 image; what differs between them -- pin matrix, LiDAR
 wiring, transport, which IMU is fitted -- is in the env partition. That is the
 whole point of the env: a robot is a configuration, not a build.
 
+The RP2 family is four images, not two. The W boards (picow, pico2w) carry a
+CYW43 radio; the plain ones (pico, pico2) do not, and their PlatformIO envs
+build WITHOUT -D HAS_WIFI, so no Wi-Fi / syslog / OTA code is compiled at all
+(firmware/common/lib/wifi, syslog) and the board enumerates as its own silicon
+-- a plain Pico / Pico 2, never a Pico W / Pico 2 W. The XRP Controller is an
+RP2350B with a radio and runs the pico2w image.
+
 Distro, however, is NOT a configuration. board_microros_distro selects the
 precompiled micro_ros library the firmware links against, and a jazzy image will
-not talk to a lyrical agent, so each board ships twice -- and every profile says
-which one it is, rather than the jazzy half being spelled as the bare board name:
+not talk to a lyrical agent, so each board ships three times -- and every
+profile says which one it is, rather than the jazzy half being spelled as the
+bare board name:
 
-    pico2-jazzy    pico-jazzy    esp32-jazzy    esp32s3-jazzy
-    pico2-lyrical  pico-lyrical  esp32-lyrical  esp32s3-lyrical
+    pico-jazzy    picow-jazzy    pico2-jazzy    pico2w-jazzy
+    esp32-jazzy   esp32s3-jazzy
+    pico-lyrical  picow-lyrical  pico2-lyrical  pico2w-lyrical
+    esp32-lyrical esp32s3-lyrical
+    pico-rolling  picow-rolling  pico2-rolling  pico2w-rolling
+    esp32-rolling esp32s3-rolling
 
 Simulation mode throughout: the firmware simulates the IMU, magnetometer and wheels,
 so a bare board with nothing wired to it still produces odometry and, where the
@@ -83,8 +98,10 @@ BASE_DIR = os.path.join(REPO_ROOT, "firmware")
 # into one. The wired designs are still tested -- they are what the bench
 # flashes for the sonar and real-IMU cases -- but they are not what ships.
 BOARDS = {
-    "pico2":   ("pico2",   "pico2w",  "RP2350, micro-ROS over USB serial (runs on Pico 2, Pico 2 W and the SparkFun XRP Controller)"),
-    "pico":    ("pico",    "picow",   "RP2040, micro-ROS over USB serial (runs on Pico and Pico W)"),
+    "pico":    ("pico",    "pico",    "RP2040, micro-ROS over USB serial, no radio; enumerates as Pico (2e8a:000a)"),
+    "picow":   ("picow",   "picow",   "RP2040 + CYW43, micro-ROS over USB serial; Wi-Fi for syslog/OTA; enumerates as Pico W (2e8a:f00a)"),
+    "pico2":   ("pico2",   "pico2",   "RP2350, micro-ROS over USB serial, no radio; enumerates as Pico 2 (2e8a:000f)"),
+    "pico2w":  ("pico2w",  "pico2w",  "RP2350 + CYW43, micro-ROS over USB serial; Wi-Fi for syslog/OTA; the SparkFun XRP Controller runs this image; enumerates as Pico 2 W (2e8a:f00f)"),
     "esp32":   ("esp32",   "esp32",   "ESP32, serial or udp4 — chosen by the env partition"),
     "esp32s3": ("esp32s3", "esp32s3", "ESP32-S3, native USB CDC, serial or udp4"),
 }

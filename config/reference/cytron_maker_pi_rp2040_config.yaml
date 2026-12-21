@@ -17,10 +17,12 @@
 #   * Battery: the supply on GPIO 29 through the board's 1:1 divider (VM/2).
 #   * LED: the status blink goes out GP0, whose blue GPIO-status LED (Grove 1) shows it;
 #     the board's other LEDs are two WS2812s on GP18.
-#   * IMAGE RISK, check on the first boot: the RP2040 release image is the Pico W build,
-#     whose boot-time radio check reads GPIO 25 (not connected here) and the ADC on
-#     GPIO 29. If it guesses a radio, the CYW43 driver starts on GPIO 23/24/25/29 and
-#     fails; if the board does not come up, flash the plain `pico` build instead.
+#   * The RP2040 release image is split now: the `pico-<distro>` profiles are
+#     built from board rpipico, which does NOT define -DPICO_CYW43_SUPPORTED, so
+#     no CYW43 driver is compiled in at all -- no boot-time radio check reads
+#     GPIO 25 / the ADC on GPIO 29, and nothing can misread them as a radio.
+#     This board has no radio, so flash a plain `pico` profile. The
+#     `picow-<distro>` profiles are the W build and are for Pico W boards.
 #   * The LD19 plugs into the robot computer; the MCU never sees the scan.
 robot:
   name: cytron_maker_pi_rp2040

@@ -57,22 +57,20 @@ RELEASE_STAMP = ".release"
 def profile_for_env(pio_env: str) -> str:
     """PlatformIO env -> release profile.
 
-    `pico2` -> `pico2-jazzy`, `pico2_lyrical` -> `pico2-lyrical`. The env names
-    are asymmetric because [env:pico2] is pinned to jazzy in platformio.ini; the
-    profile names are not, because a release asset that does not say which distro
-    it is for is a trap -- the two images are not interchangeable and a board
-    flashed with the wrong one enumerates and then does nothing useful.
+    `pico2` -> `pico2-jazzy`, `pico2w` -> `pico2w-jazzy`, `pico2_lyrical` ->
+    `pico2-lyrical`. The env names are asymmetric because [env:pico2] is pinned
+    to jazzy in platformio.ini; the profile names are not, because a release
+    asset that does not say which distro it is for is a trap -- the two images
+    are not interchangeable and a board flashed with the wrong one enumerates
+    and then does nothing useful.
+
+    The RP2 family is four profiles, one per silicon-plus-radio: `pico` and
+    `pico2` are the plain boards (no CYW43, built without -D HAS_WIFI) and
+    `picow` / `pico2w` are the W boards. They are NOT merged any more -- a
+    plain Pico must get the plain image and a Pico W the radio image, because
+    the plain one compiles no Wi-Fi / syslog / OTA code at all.
     """
     env = (pio_env or "").strip()
-    # The RP2 releases are built from the W envs (picow, pico2w) but ship under
-    # the board names users ask for: one image runs on both, so `pico2` and
-    # `pico2w` must land on the same asset rather than 404 on one that was
-    # never uploaded.
-    env = {"picow": "pico", "pico2w": "pico2",
-           "picow_lyrical": "pico_lyrical",
-           "pico2w_lyrical": "pico2_lyrical",
-           "picow_rolling": "pico_rolling",
-           "pico2w_rolling": "pico2_rolling"}.get(env, env)
     if "_" in env:
         board, distro = env.split("_", 1)
         return f"{board}-{distro}"
@@ -83,10 +81,10 @@ def env_for_profile(profile: str) -> str:
     """Release profile -> the PlatformIO env its image was built from.
 
     Asks the profile table rather than un-munging the name, because the two
-    stopped matching when the RP2 releases moved to the W envs: `pico2-jazzy`
-    is the asset users ask for, and `pico2w` is what builds it. Falls back to
-    the name split when build_prebuilt cannot be imported (it pulls in
-    PlatformIO paths, and this module is used on robots that have none).
+    stopped matching once: `pico2-jazzy` is the asset users ask for, and the
+    env that builds it is `pico2`. Falls back to the name split when
+    build_prebuilt cannot be imported (it pulls in PlatformIO paths, and this
+    module is used on robots that have none).
     """
     try:
         import build_prebuilt

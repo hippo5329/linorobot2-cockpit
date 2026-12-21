@@ -155,9 +155,11 @@ the env block that went with it. It lives with the config rather than in `$HOME`
 as container-root and the cockpit's web backend as the container user: keyed on `~`, the two wrote
 to different places and neither saw the other, so a board flashed seconds earlier still probed
 as "this host has no record of flashing it". `LINO_STAMP_DIR` overrides. The `<env>` is whatever
-the flasher wrote, which for a prebuilt image is the profile's own `pio_env`: `pico2-jazzy` is the
-`pico2w` image (it runs on both boards), so the record is `pico2w_<port>` while the pipeline probes
-as `pico2`. `stamp_for()` falls back to the manifest's `pio_env`. Without that fallback, every
+the flasher wrote, which for a prebuilt image is the profile's own `pio_env`. The RP2 family is
+split now, so each profile's `pio_env` matches the board it ships for and the record lines up
+with the probe; `stamp_for()`'s fallback to the manifest's `pio_env` stays for the one board
+whose probe name and image env still differ -- the SparkFun XRP Controller probes as `xrp` but
+runs the `pico2w` image, so its record is `pico2w_<port>`. Without that fallback, every
 Start 1-Click read "no record" a minute after writing one, and reflashed a board already running
 the build (2026-09-25). The verdict decides the cost:
 
@@ -511,11 +513,13 @@ credentials did: it is fixed at link time. `[env] board_microros_distro = jazzy`
 has no default for an unset variable, it interpolates to the empty string, and the build breaks in a way
 that does not name the cause.
 
-Releases therefore ship **4 boards x 2 distros = 8 firmware images** (`scripts/build_prebuilt.py`), every
-one of them named `<board>-<distro>`: `pico2-jazzy` and `pico2-lyrical`, not `pico2` and `pico2-lyrical`.
-The two are not interchangeable and a board flashed with the wrong one enumerates and then does nothing
-useful, so the distro is in the name rather than implied by its absence. The PlatformIO envs stay
-asymmetric — `[env:pico2]` is pinned to jazzy — and `fetch_prebuilt.py` maps an env to its profile, so
+Releases therefore ship **6 boards x 3 distros = 18 firmware images** (`scripts/build_prebuilt.py`),
+every one of them named `<board>-<distro>`: `pico2-jazzy` and `pico2-lyrical`, not `pico2` and
+`pico2-lyrical`. The RP2 family is four of those images: the plain `pico` / `pico2` (no radio, no
+`-D HAS_WIFI`) and the W boards `picow` / `pico2w` (CYW43, Wi-Fi for syslog/OTA). The two are not
+interchangeable and a board flashed with the wrong one enumerates and then does nothing useful, so
+the distro is in the name rather than implied by its absence. The PlatformIO envs stay asymmetric —
+`[env:pico2]` is pinned to jazzy — and `fetch_prebuilt.py` maps an env to its profile, so
 `fetch_prebuilt.py pico2` still resolves to `pico2-jazzy`.
 
 ### The env block is MCU-independent; only where it lives is not
@@ -600,7 +604,7 @@ decides at boot; `-e esp32` builds gendrv, and `transport=` in the env picks the
 ### The SparkFun XRP Controller runs the Pico 2 W image
 `config/reference/xrp_config.yaml` is the SparkFun XRP robot kit: the XRP Controller (RP2350B,
 16 MB flash, 8 MB PSRAM, Raspberry Pi RM2 radio) on the kit's 2WD chassis. It has no image of its
-own: it runs `pico2-jazzy` / `pico2-lyrical` (`-e pico2w`), with an XRP env block. The image is
+own: it runs `pico2w-jazzy` / `pico2w-lyrical` (`-e pico2w`), with an XRP env block. The image is
 built for the RP2350B's 48 GPIO (see the base table above); what the XRP wires differently from a
 Pico 2 W travels in the env:
 
@@ -719,11 +723,12 @@ the one default chassis, mecanum (or 4WD with `kinematics.base_type: skid_steer`
 | battery | GPIO29, the sense mux's output, through 10k / 3.9k; `gpio_out: 22=0,24=0,25=1` puts the mux on its voltage channel at boot |
 | LED | GPIO16, the sensor header's TRIG (the board's LED is a WS2812 on 18, and 25 is a mux address line) |
 
-The RP2040 release image is the Pico W build, and arduino-pico decides at boot whether a radio is
-fitted by reading GPIO 25 and the ADC on GPIO 29 -- the sense mux on this board. A misread starts the
-CYW43 driver on GPIO 23/24/25/29, which a board with no radio does not answer; if the board does not
-come up on the release image, flash the plain `pico` build. Directions are confirmed by driving a
-robot, not by the build.
+The RP2040 release image is split now: the `pico-<distro>` profiles are built from board rpipico,
+which does NOT define -DPICO_CYW43_SUPPORTED, so no CYW43 driver is compiled in at all -- there is no
+boot-time radio check reading GPIO 25 / the ADC on GPIO 29 (the sense mux on this board), and nothing
+can misread them as a radio. This board has no radio, so flash a plain `pico` profile. The
+`picow-<distro>` profiles are the W build and are for Pico W boards. Directions are confirmed by
+driving a robot, not by the build.
 
 ### The Cytron Maker Pi RP2040 runs the Pico image
 `config/reference/cytron_maker_pi_rp2040_config.yaml` is the Cytron Maker Pi RP2040: an RP2040 with an
@@ -738,8 +743,9 @@ from Cytron's datasheet. A 2WD controller design on the one default chassis.
 | battery | GPIO29, the board's 1:1 divider (VM/2) |
 | LED | GPIO0, shown by its blue GPIO-status LED |
 
-It runs the same Pico W release image as the Motor 2040, whose boot-time radio check reads GPIO 25
-(not connected here) and GPIO 29; if the board does not come up on it, flash the plain `pico` build.
+It runs the plain `pico-<distro>` release image (no radio): the `pico` env does NOT define
+-DPICO_CYW43_SUPPORTED, so no CYW43 driver is compiled in and there is no boot-time radio check that
+could misread GPIO 25 / GPIO 29. The `picow-<distro>` profiles are the Pico W build.
 
 ### A board is a configuration, not a build
 Pin matrix, I2C bus and clock, boot-time output pins, which IMU is fitted, transport, credentials and

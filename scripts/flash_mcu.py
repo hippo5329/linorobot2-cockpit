@@ -174,11 +174,12 @@ def is_pico_family(env: str) -> bool:
 
 
 def has_radio(env: str) -> bool:
-    """A board that can be a Wi-Fi robot: the ESP32 family, and the RP2 W builds (picow,
-    pico2w -- every prebuilt RP2 image is one -- and the XRP's RM2); the plain pico/pico2
-    envs carry no radio. A Wi-Fi robot needs its network keys
-    and an OTA password before it leaves the cable -- the password also guards the tool's
-    network terminal and lino-tool (2026-10-12)."""
+    """A board that can be a Wi-Fi robot: the ESP32 family, and the RP2 W builds
+    (picow, pico2w and the XRP's RM2). The plain pico/pico2 envs are built from
+    board rpipico/rpipico2, which do NOT define -D PICO_CYW43_SUPPORTED, so they
+    carry no radio and no Wi-Fi / syslog / OTA code at all. A Wi-Fi robot needs
+    its network keys and an OTA password before it leaves the cable -- the
+    password also guards the tool's network terminal and lino-tool (2026-10-12)."""
     e = (env or "").lower()
     return is_esp_family(e) or e.startswith(("picow", "pico2w", "xrp"))
 
@@ -1924,11 +1925,16 @@ def print_failure_troubleshooting(target_name: str, env: str, port: str, uf2_pat
 
 
 
-# Which RP2 configs promise a wireless chip. Every RP2 image is built from a W env, so
-# a plain Pico also enumerates as "Pico W"/"Pico 2W" and arduino-pico calls it a W when
-# it cannot tell: neither is evidence. Only the banner's radio= is -- the chip answering
-# over its SPI link (firmware/src/main.cpp:radioField). User, 2026-10-13: "every non-W
-# module will read as W. we have to check spi wifi to verify."
+# Which RP2 configs promise a wireless chip. The family is four images now:
+# pico/pico2 are built from board rpipico/rpipico2 (no -DPICO_CYW43_SUPPORTED,
+# no radio code, enumerate as "Pico"/"Pico 2"); picow/pico2w from
+# rpipicow/rpipico2w (with -DPICO_CYW43_SUPPORTED, enumerate as "Pico W"/
+# "Pico 2W"). The banner's radio= is still the only evidence of a radio that
+# is really there -- the chip answering over its SPI link
+# (firmware/src/main.cpp:radioField); a W image on a non-W board answers
+# radio=none, and arduino-pico calls it a W when it cannot tell. User,
+# 2026-10-13: "every non-W module will read as W. we have to check spi wifi to
+# verify."
 RADIO_MCUS = {"picow", "pico2w", "xrp"}
 NO_RADIO_MCUS = {"pico", "pico2"}
 

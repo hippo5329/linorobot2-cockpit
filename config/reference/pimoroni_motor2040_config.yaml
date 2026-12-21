@@ -20,11 +20,12 @@
 #     drive, and GPIO 25 (a Pico's LED) is a mux address line here. The blink goes out
 #     GPIO 16, the sensor header's TRIG, where nothing is fitted: plug an LED in there
 #     to see it, and move it before wiring an HC-SR04 to that header.
-#   * IMAGE RISK, check on the first boot: the RP2040 release image is the Pico W build.
-#     arduino-pico decides at boot whether a radio is fitted from GPIO 25 and the ADC on
-#     GPIO 29, which on this board are the sense mux; a misread starts the CYW43 driver
-#     on GPIO 23/24/25/29 (the user switch and the mux) and it fails on a board that has
-#     no radio. If the board does not come up, flash the plain `pico` build instead.
+#   * The RP2040 release image is split now: the `pico-<distro>` profiles are
+#     built from board rpipico, which does NOT define -DPICO_CYW43_SUPPORTED, so
+#     no CYW43 driver is compiled in at all -- there is no boot-time radio check
+#     and nothing to misread the sense mux on GPIO 23/24/25/29 as a radio. This
+#     board has no radio, so flash a plain `pico` profile. The `picow-<distro>`
+#     profiles are the W build (CYW43 compiled in) and are for Pico W boards.
 #   * The LD19 plugs into the robot computer; the MCU never sees the scan.
 robot:
   name: pimoroni_motor2040
