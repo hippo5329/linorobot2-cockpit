@@ -179,11 +179,21 @@ The robot is found by **its name**, the one the user picks it by:
    had, then `<robot>.local` (mDNS, resolved by the cockpit itself), then broadcasts. It also
    sends its banner to syslog every 60 s, and the agent session says it is connected.
 3. **Writes go over ArduinoOTA** (`scripts/ota_upload.py`, password-authenticated, MD5
-   checked by the board): the application to the next OTA slot, the env block to the `env`
-   partition. `flash_mcu.py` does this by itself when a Wi-Fi robot's port is absent (or
-   with `--ota`), so the pipeline and Hardware Tests need nothing new. Each
-   write is confirmed by the board's own answer: the new `git=` after an application, the
-   new `envcrc=` after an env block. A board that answers as another uid is not written.
+   checked by the board): the env block to the `env` partition **first**, then the
+   application to the next OTA slot. The order is deliberate (2026-12-21 TS100 stranding,
+   P0): a release image carries no Wi-Fi credentials, so an application written before
+   the env would reboot a board with a blank env straight off the network. Env-first
+   means the board is back on Wi-Fi under its new keys before the application is
+   touched, and a board whose running image cannot take an env over the air
+   (no `envota=1` in its banner) is refused **before anything is written** — the one
+   recovery is a single USB flash. `flash_mcu.py` does this by itself when a Wi-Fi
+   robot's port is absent (or with `--ota`), so the pipeline and Hardware Tests need
+   nothing new. Each write is confirmed by the board's own answer: the new `envcrc=`
+   after an env block, the new `git=` **and** the surviving `envcrc=` after an
+   application. A board that answers as another uid is not written. If the OTA password
+   was changed since the board's last flash, the env write authenticates with the
+   password the running board answers to (`LINO_OTA_PASSWORD_OLD` for that write only);
+   the application write after the env reboot uses the new env's password.
 4. **The tool is opened over the air.** "lino-tool" to the ping port, answered with the OTA
    password's challenge, restarts the board into the tool, and its TCP terminal logs in the
    same way (`scripts/lino_tool.py`, the Hardware Tests tab); no env write is involved. The

@@ -273,9 +273,17 @@ def wait_for_stamped_port(args, timeout: float = None, poll: float = 0.25) -> bo
 
 
 def flash_over_air(args, prebuilt_dir: Optional[str], build_dir: str) -> int:
-    """Write a Wi-Fi robot that is not on USB: the application (unless --env-only) and
-    then the env block, both over ArduinoOTA, each confirmed by the board's own banner
-    on syslog.
+    """Write a Wi-Fi robot that is not on USB, over ArduinoOTA.
+
+    A full flash (--env-only / --app-only excepted) writes the env block FIRST and the
+    application second, each confirmed by the board's own banner on syslog. The order
+    is the fix for the 2026-12-21 TS100 stranding (P0): a prebuilt image carries no
+    Wi-Fi credentials, so an app written before the env rebooted a board with a blank
+    env straight off the network -- reachable only with a USB cable. Env-first means
+    the board is back on Wi-Fi, under its new keys, before the application it has to
+    survive is touched; and a board whose running image cannot take an env over the
+    air is refused BEFORE anything is written, with the one recovery that always
+    works -- a single USB flash.
 
     The board is found by the robot, not by an address: the robot's name gives the
     board's uid (recorded at its USB flash, wifi_boards.remember_robot) and the uid
@@ -336,6 +344,27 @@ def flash_over_air(args, prebuilt_dir: Optional[str], build_dir: str) -> int:
     log(f"board uid={uid} at {ip}: running {entry.get('git')} {entry.get('distro') or ''} "
         f"app={entry.get('app')}, heard {int(time.time() - float(entry.get('seen') or 0))} s ago")
 
+    if args.env_only and getattr(args, "app_only", False):
+        log("❌ [OTA] --env-only and --app-only contradict each other; nothing was written.")
+        return 1
+    write_app = not args.env_only
+    write_env = bool(env_bin) and not getattr(args, "app_only", False)
+    if not write_app and not write_env:
+        log("❌ [OTA] --env-only was asked, but no env block could be built or "
+            "resolved; nothing was written.")
+        return 1
+    if not write_env and not getattr(args, "app_only", False):
+        # The env could not be resolved or built, and this is no explicit --app-only:
+        # writing the app alone is the app-first flash that stranded the TS100 --
+        # a prebuilt image carries no Wi-Fi credentials, so a board whose env is
+        # blank would reboot straight off the network. Refuse, write nothing.
+        log("❌ [OTA] no env block could be built or resolved, and the application is "
+            "not written without it: a prebuilt image carries no Wi-Fi credentials, so "
+            "an app alone would reboot a board whose env is blank straight off the "
+            "network (the 2026-12-21 TS100 stranding). Fix the env build, pass "
+            "--env-bin, or flash the board once over USB.")
+        return 1
+
     def _progress(what):
         last = [-1]
 
@@ -346,7 +375,11 @@ def flash_over_air(args, prebuilt_dir: Optional[str], build_dir: str) -> int:
                 log(f"   {what}: {pct}% ({done}/{total} bytes)")
         return show
 
-    if not args.env_only:
+    # Everything the application write needs, checked BEFORE the env goes: a refusal
+    # after the env is already in place would leave the flash half-done for nothing.
+    image = None
+    want_git = None
+    if write_app:
         image = os.path.join(build_dir, "firmware.bin")
         if not os.path.isfile(image):
             log(f"❌ [OTA] no application image at {image}.")
@@ -361,6 +394,82 @@ def flash_over_air(args, prebuilt_dir: Optional[str], build_dir: str) -> int:
         # never "unknown", which no board reports (an OTA waited 120 s on it).
         manifest_dir = prebuilt_dir or (build_dir if os.path.isfile(os.path.join(build_dir, "manifest.json")) else None)
         want_git = mcu_probe.local_build(args.env, manifest_dir).get("git")
+
+    # The env goes first, so the board's own running image has to be able to take it:
+    # an older/upstream image answers the env OTA command with an error, and a board
+    # whose env is blank must never be left with only a new app -- no compiled-in
+    # Wi-Fi keys, no network, no way home but a cable. Refuse here, write nothing.
+    if write_env and not entry.get("envota"):
+        log("❌ [OTA] the board's running image cannot take an env over the air (its "
+            "banner carries no envota=1), so the env cannot be written. Nothing was "
+            "written -- the board is still online on its current image and env.")
+        log("   NEXT ACTION: plug the board in and flash it once over USB; after that it "
+            "can leave the cable. A full OTA flash refuses to write the app first on "
+            "purpose: a prebuilt image carries no Wi-Fi credentials, so an app-first "
+            "flash would reboot a board with a blank env straight off the network "
+            "(the 2026-12-21 TS100 stranding).")
+        return 1
+    if write_app and not write_env:
+        log("⚠️  --app-only: the env block is NOT written. A board whose env is blank "
+            "joins no network once this image (no compiled-in Wi-Fi keys) is running.")
+
+    # The password the RUNNING firmware answers to: this config's, unless it was
+    # changed since the board's last flash -- then LINO_OTA_PASSWORD_OLD carries the
+    # one the board still accepts, and it is used for the env write only. The app
+    # write after the env reboot authenticates with the NEW env's password, which is
+    # what this config names.
+    env_password = os.environ.get("LINO_OTA_PASSWORD_OLD", "").strip() or password
+
+    want_crc = None
+
+    def _write_env(first: bool) -> bool:
+        """The env block over ArduinoOTA, confirmed by the board's own banner.
+        `first`: whether an application write follows (the log says why the env goes
+        first). True when the board is back online running the new env."""
+        nonlocal ip, entry, want_crc
+        block = open(env_bin, "rb").read()
+        want_crc = int.from_bytes(block[:4], "little")
+        t1 = time.time()
+        log(f"Writing the env block ({len(block)} bytes) to {ip}:{ota_port}"
+            + (" FIRST, so the board is back on its Wi-Fi before any application lands..."
+               if first else " (--env-only)..."))
+        try:
+            ota_upload.upload(ip, block, "env", ota_port, env_password, filename="env.bin")
+        except ota_upload.OtaError as exc:
+            log(f"❌ [OTA] the env write failed and the application was NOT touched: {exc}")
+            if "password" in str(exc).lower():
+                log("   The password the RUNNING firmware answers to is not the one this "
+                    "config names -- it was likely changed since the board's last flash.")
+                log("   NEXT ACTION: nothing was written and the board is still online. Put "
+                    "the password the board accepts in LINO_OTA_PASSWORD_OLD (it is used "
+                    "for this env write only; the app write after the reboot authenticates "
+                    "with the new env's password), restore it in the config, or flash the "
+                    "board once over USB.")
+            else:
+                log("   NEXT ACTION: the board keeps its current image and env. If it will "
+                    "not take an env over the air, flash it once over USB so it is never "
+                    "stranded offline.")
+            return False
+        log("   written; waiting for the board to come back online with the new env...")
+        back = wifi_boards.wait_for(
+            uid, lambda e: int(e.get("envcrc") or "0", 16) == want_crc, 90, since=t1,
+            port=syslog_port, ping_port=ping_port)
+        if not back:
+            log(f"❌ [OTA] the env block was written but the board has not come back with it "
+                f"(want envcrc={want_crc:08X}, last banner envcrc={wifi_boards.board(uid).get('envcrc')}).")
+            log("   The application was NOT touched. If the new env's Wi-Fi keys are wrong "
+                "the board cannot rejoin the network -- it needs a USB flash to recover.")
+            return False
+        # The board rebooted into the new env: its address can be new (DHCP, or the
+        # env named another network), so everything after this goes where it landed.
+        entry, ip = back, back["ip"]
+        log(f"✅ env block running on uid={uid} (envcrc={want_crc:08X}, now at {ip}).")
+        return True
+
+    if write_env and not _write_env(write_app):
+        return 1
+
+    if write_app:
         t0 = time.time()
         log(f"Writing the application ({os.path.getsize(image)} bytes) to {ip}:{ota_port}...")
         try:
@@ -368,9 +477,20 @@ def flash_over_air(args, prebuilt_dir: Optional[str], build_dir: str) -> int:
                               progress=_progress("application"))
         except ota_upload.OtaError as exc:
             log(f"❌ [OTA] {exc}")
+            if write_env:
+                log("   The env block is already in place, so the board keeps its network; "
+                    "re-run this flash to finish the application write.")
             return 1
         log(f"   written; waiting for the board to come back running {want_git}...")
-        back = wifi_boards.wait_for(uid, lambda e: e.get("git") == want_git, 120, since=t0,
+
+        def _came_home(e):
+            # The board must come back on BOTH: the new application AND the env under
+            # it -- the env went first and has to have survived the app's reboot.
+            if e.get("git") != want_git:
+                return False
+            return want_crc is None or int(e.get("envcrc") or "0", 16) == want_crc
+
+        back = wifi_boards.wait_for(uid, _came_home, 120, since=t0,
                                     port=syslog_port, ping_port=ping_port)
         if not back:
             log(f"❌ [OTA] the board took the image but has not reported {want_git} within "
@@ -378,30 +498,6 @@ def flash_over_air(args, prebuilt_dir: Optional[str], build_dir: str) -> int:
             return 1
         entry, ip = back, back["ip"]
         log(f"✅ application {want_git} running on uid={uid} ({ip}).")
-
-    if env_bin:
-        if not entry.get("envota"):
-            log("❌ [OTA] the board's image cannot take an env over the air. Update its "
-                "application first (a flash without --env-only), or flash it over USB.")
-            return 1
-        block = open(env_bin, "rb").read()
-        want_crc = int.from_bytes(block[:4], "little")
-        t1 = time.time()
-        log(f"Writing the env block to {ip}:{ota_port}...")
-        try:
-            ota_upload.upload(ip, block, "env", ota_port, password, filename="env.bin")
-        except ota_upload.OtaError as exc:
-            log(f"❌ [OTA] {exc}")
-            return 1
-        back = wifi_boards.wait_for(
-            uid, lambda e: int(e.get("envcrc") or "0", 16) == want_crc, 90, since=t1,
-            port=syslog_port, ping_port=ping_port)
-        if not back:
-            log(f"❌ [OTA] the env block was sent but the board has not booted with it "
-                f"(want envcrc={want_crc:08X}, last banner envcrc={wifi_boards.board(uid).get('envcrc')}).")
-            return 1
-        entry = back
-        log(f"✅ env block running on uid={uid} (envcrc={want_crc:08X}).")
 
     # The stamp a USB flash would leave, filed under the board rather than a port it
     # no longer has, so the probe and the UI can say what this host put there.
@@ -2236,6 +2332,14 @@ def main() -> int:
                              "BOOTSEL on an RP2 board -- every write to RP2 flash does -- "
                              "so it is cheap in time and in risk-to-the-image, but not in "
                              "the 1200-baud touch. On ESP32 it costs nothing at all.")
+    parser.add_argument("--app-only", action="store_true",
+                        help="Write ONLY the application image and leave the env block "
+                             "alone. A full flash writes the env FIRST -- it carries the "
+                             "robot's Wi-Fi keys -- and then the app, so the board is back "
+                             "on the network before the new image lands. Use this only to "
+                             "re-run an application write on a board whose env is already "
+                             "correct: a blank env plus an image without compiled-in Wi-Fi "
+                             "credentials strands the board off the network.")
     parser.add_argument("--build", action="store_true",
                         help="Compile with `pio run` before flashing. Off by default: build and "
                              "flash are separate steps (see docs/flashing.md).")
