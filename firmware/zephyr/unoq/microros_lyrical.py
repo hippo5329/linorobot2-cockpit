@@ -194,22 +194,66 @@ def patch_sources(src):
                     r"#if __EXCEPTIONS || defined(__cpp_exceptions)\n\1\n#endif",
                     h,
                 )
+                # to_vector(): with exceptions off, the guarded throw above is
+                # compiled out and control would fall off the function's end;
+                # an empty vector makes the C helpers report RET_ERROR instead.
+                h = h.replace(
+                    "compatible with this Buffer's allocator.\");\n#endif",
+                    "compatible with this Buffer's allocator.\");\n"
+                    "#else\n  return std::vector<T, Allocator>();\n#endif", 1)
             if "__cpp_rtti" not in h:
                 h = h.replace(
                     "#include <typeinfo>",
                     "#if defined(__cpp_rtti) || defined(__GXX_RTTI) || defined(_CPPRTTI)\n"
                     "#include <typeinfo>\n#endif", 1)
+                # as_cpu_impl() (upstream 0c473e1): dynamic_cast and typeid both
+                # need RTTI, which the Zephyr build does not have. Without RTTI,
+                # trust the impl's own backend-type string -- one static build,
+                # one CPU implementation. Returning nullptr instead would leave
+                # cpu_impl_ null and to_vector() falling off its end.
                 h = h.replace(
+                    "    if (auto * cpu = dynamic_cast<CpuBufferImpl<T, A> *>(impl)) {\n"
+                    "      return cpu;\n"
+                    "    }\n"
                     "    if (std::strcmp(typeid(*impl).name(), typeid(CpuBufferImpl<T, A>).name()) == 0) {\n"
                     "      return static_cast<CpuBufferImpl<T, A> *>(impl);\n"
                     "    }",
                     "#if defined(__cpp_rtti) || defined(__GXX_RTTI) || defined(_CPPRTTI)\n"
+                    "    if (auto * cpu = dynamic_cast<CpuBufferImpl<T, A> *>(impl)) {\n"
+                    "      return cpu;\n"
+                    "    }\n"
                     "    if (std::strcmp(typeid(*impl).name(), typeid(CpuBufferImpl<T, A>).name()) == 0) {\n"
                     "      return static_cast<CpuBufferImpl<T, A> *>(impl);\n"
-                    "    }\n#endif", 1)
+                    "    }\n"
+                    "#else\n"
+                    "    if (std::strcmp(impl->get_backend_type().c_str(), \"cpu\") == 0) {\n"
+                    "      return static_cast<CpuBufferImpl<T, A> *>(impl);\n"
+                    "    }\n"
+                    "#endif", 1)
             return h
         if _rw(os.path.join(src, b, "rosidl_buffer", "include", "rosidl_buffer", "buffer.hpp"), hpp):
             changed.append(f"{b} rosidl_buffer buffer.hpp")
+
+        # c_helpers.cpp (upstream 27c1d10) turns exceptions into return codes;
+        # the Zephyr build runs -fno-exceptions, so its try/catch is compiled
+        # out and the call made directly (anything that throws terminates here,
+        # as it would anywhere else in this build).
+        def chelpers(c):
+            if "__cpp_exceptions" in c:
+                return c
+            t = ("  try {\n"
+                 "    return function();\n"
+                 "  } catch (const std::bad_alloc &) {\n"
+                 "    return ROSIDL_BUFFER_RET_BAD_ALLOC;\n"
+                 "  } catch (...) {\n"
+                 "    return ROSIDL_BUFFER_RET_ERROR;\n"
+                 "  }")
+            if t not in c:
+                return c
+            return c.replace(t, "#if defined(__cpp_exceptions) || defined(__EXCEPTIONS)\n" + t +
+                             "\n#else\n  return function();\n#endif")
+        if _rw(os.path.join(src, b, "rosidl_buffer", "src", "c_helpers.cpp"), chelpers):
+            changed.append(f"{b} rosidl_buffer c_helpers.cpp")
 
     # 3. rclc_lifecycle: lyrical's rcl_lifecycle_state_machine_init takes a clock.
     def lifecycle(c):
