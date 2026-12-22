@@ -910,13 +910,13 @@ def hardware_env(params: dict) -> dict:
     # selector on the ADC Calibration panel could not change anything and the
     # tool always used its compiled-in default.
     #
-    # ESP32/S2 ONLY. Building the table means sweeping a hardware DAC, and the
+    # ESP32 ONLY. Building the table means sweeping a hardware DAC, and the
     # ESP32-S3, the C-series and the RP2040/RP2350 do not have one -- adc_lut.h
     # gates the whole facility on exactly that condition, and adc_calibrate
     # refuses to run there. Writing the key anyway would spend bytes of a 4 KB
     # partition describing a pin that no code on that board will ever read.
     mcu = str(tgt.get("mcu") or "").lower()
-    has_dac = mcu in ("esp32", "esp32s2")
+    has_dac = mcu == "esp32"
     if has_dac and pins.get("dac") is not None:
         try:
             dac = int(pins["dac"])

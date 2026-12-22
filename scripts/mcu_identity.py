@@ -40,11 +40,11 @@ _BOARD_ENV = {"xrp": "pico2w"}
 # Families that cannot be told apart from the bus alone, so a mismatch between
 # them is not evidence of anything. A CP2102 fronts an ESP32 and an ESP32-S3
 # equally well.
-_BRIDGE_AMBIGUOUS = {"esp32", "esp32s3", "esp32s2", "gendrv"}
+_BRIDGE_AMBIGUOUS = {"esp32", "esp32s3", "gendrv"}
 
 FAMILY_LABEL = {
     "pico": "RP2040", "pico2": "RP2350",
-    "esp32": "ESP32", "esp32s3": "ESP32-S3", "esp32s2": "ESP32-S2",
+    "esp32": "ESP32", "esp32s3": "ESP32-S3",
     "gendrv": "ESP32",
     "unoq": "STM32U585 (Arduino UNO Q)",
 }
@@ -97,8 +97,6 @@ def classify_usb(vid: str, pid: str, product: str = "") -> tuple:
     if vid == "303a":
         if pid in ("1001", "1002") or "esp32-s3" in prod:
             return ("esp32s3", "ESP32-S3 (Native USB CDC)", True)
-        if pid == "0002":
-            return ("esp32s2", "ESP32-S2 (Native USB CDC)", True)
         return ("esp32", "Espressif USB Serial", False)
 
     # Everything below is a serial BRIDGE. It identifies the bridge, and the

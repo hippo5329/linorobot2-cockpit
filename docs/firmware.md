@@ -466,7 +466,7 @@ split before the wiring.** The code that acts and the code that reports must rea
 
 ### `adc` exists only where there is a DAC
 The tool's battery ADC calibration is compiled in only where `ADC_LUT_SUPPORTED` is 1 — the classic
-ESP32 and the ESP32-S2, the only parts with a hardware DAC to sweep into an ADC pin. Everywhere else
+ESP32, the only part with a hardware DAC to sweep into an ADC pin. Everywhere else
 the tool has no `adc` command (`help` does not list it, and typing it is an unknown command), and the
 web UI does not offer it (`app-adc.js` `mcuHasDac`, the same list of parts as the firmware's guard).
 

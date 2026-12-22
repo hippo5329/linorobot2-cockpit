@@ -22,18 +22,19 @@
 // Which MCUs this whole facility exists on.
 //
 // Building the table means sweeping a hardware DAC into an ADC pin, and only the
-// classic ESP32 and the ESP32-S2 have a DAC. The ESP32-S3, C3, C6 and H2 do not,
-// and neither do the RP2040/RP2350 -- so on those boards there is no way to
-// produce a table, and a table produced elsewhere would describe a different
-// chip's ADC anyway. The store is therefore gated on exactly the same condition
-// as the tool: one fact, stated once, so the reader and the generator cannot
-// disagree about which boards are in scope.
+// classic ESP32 has a DAC. The ESP32-S2, S3, C3, C6 and H2 do not, and neither
+// do the RP2040/RP2350 -- so on those boards there is no way to produce a
+// table, and a table produced elsewhere would describe a different chip's ADC
+// anyway. The store is therefore gated on exactly the same condition as the
+// tool: one fact, stated once, so the reader and the generator cannot disagree
+// about which boards are in scope.
 //
 // On every other MCU the accessors below compile to stubs, adcLinearize()
 // returns its argument, and firmware/adc_calibrate must not be offered at all.
-#if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S2) || \
-    (defined(ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S3) && !defined(CONFIG_IDF_TARGET_ESP32C3) && \
-     !defined(CONFIG_IDF_TARGET_ESP32C6) && !defined(CONFIG_IDF_TARGET_ESP32C2) && !defined(CONFIG_IDF_TARGET_ESP32H2))
+#if defined(CONFIG_IDF_TARGET_ESP32) || \
+    (defined(ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S2) && !defined(CONFIG_IDF_TARGET_ESP32S3) && \
+     !defined(CONFIG_IDF_TARGET_ESP32C3) && !defined(CONFIG_IDF_TARGET_ESP32C6) && \
+     !defined(CONFIG_IDF_TARGET_ESP32C2) && !defined(CONFIG_IDF_TARGET_ESP32H2))
 #define ADC_LUT_SUPPORTED 1
 #else
 #define ADC_LUT_SUPPORTED 0

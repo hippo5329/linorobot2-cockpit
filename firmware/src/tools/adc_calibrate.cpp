@@ -47,9 +47,9 @@
 
 #include "config.h"
 #include "tools.h"
-// ADC_LUT_SUPPORTED decides which MCUs this tool exists on: the classic ESP32
-// and the ESP32-S2, the only ones with the hardware DAC the sweep needs. It is
-// defined in adc_lut.h so the generator and the store cannot disagree.
+// ADC_LUT_SUPPORTED decides which MCUs this tool exists on: the classic ESP32,
+// the only one with the hardware DAC the sweep needs. It is defined in
+// adc_lut.h so the generator and the store cannot disagree.
 #include "adc_lut.h"
 #include "mcu_env.h"
 
@@ -64,15 +64,10 @@
 #define ADC_PIN BATTERY_PIN
 
 // GPIO wired to the ADC input for the sweep. Selectable from the config engine
-// (config/custom/<robot>_config.h). Hardware DAC pins:
-//   ESP32     -> GPIO25 (DAC1, default) or GPIO26 (DAC2)
-//   ESP32-S2  -> GPIO17 (DAC1) or GPIO18 (DAC2)
+// (config/custom/<robot>_config.h). Hardware DAC pin:
+//   ESP32 -> GPIO25 (DAC1, default) or GPIO26 (DAC2)
 #ifndef DAC_PIN
-#if defined(CONFIG_IDF_TARGET_ESP32S2)
-#define DAC_PIN 17
-#else
 #define DAC_PIN 25
-#endif
 #endif
 
 // Each tool is its own translation unit with its own namespace, exposing only a
@@ -316,7 +311,7 @@ void run()
     dac_pin = (uint8_t)envU16("dac_pin", DAC_PIN);
     adc_pin = (uint8_t)envU16("battery_pin", ADC_PIN);
 
-    dacWrite(dac_pin, 0);   // Arduino-core pin-based DAC (ESP32 / ESP32-S2)
+    dacWrite(dac_pin, 0);   // Arduino-core pin-based DAC (ESP32)
     analogReadResolution(12);
     Serial.print(F("DAC output pin: GPIO"));
     Serial.print(dac_pin);

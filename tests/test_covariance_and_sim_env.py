@@ -213,9 +213,9 @@ def test_the_simulated_imu_reads_the_same_covariance_keys():
 
 def test_the_dac_pin_is_esp32_only():
     """Sweeping a hardware DAC is the only way to measure the ADC curve, and
-    only the classic ESP32 and the S2 have one. adc_lut.h gates the facility on
-    exactly that, and adc_calibrate refuses to run anywhere else -- so writing
-    dac_pin for an S3 or an RP2 spends bytes of a 4 KB partition describing a
+    only the classic ESP32 has one. adc_lut.h gates the facility on exactly
+    that, and adc_calibrate refuses to run anywhere else -- so writing dac_pin
+    for an S2, an S3 or an RP2 spends bytes of a 4 KB partition describing a
     pin no code on that board will ever read."""
     for mcu, expected in (("esp32", 25), ("esp32s3", None),
                           ("pico2", None), ("pico", None)):
@@ -223,6 +223,12 @@ def test_the_dac_pin_is_esp32_only():
         cfg["base_controller"].setdefault("pins", {})["dac"] = 25
         assert _env(cfg).get("dac_pin") == expected, (
             f"{mcu}: dac_pin should be {expected}")
+    # The S2 is gone from the family: the config engine rejects it, and a stale
+    # config still naming it must not get a dac_pin either.
+    cfg = copy.deepcopy(bare_config("esp32"))
+    cfg["base_controller"]["mcu"] = "esp32s2"
+    cfg["base_controller"].setdefault("pins", {})["dac"] = 25
+    assert _env(cfg).get("dac_pin") is None, "esp32s2: dac_pin should be None"
 
 
 def test_the_panel_does_not_offer_calibration_without_a_dac():
@@ -231,8 +237,8 @@ def test_the_panel_does_not_offer_calibration_without_a_dac():
     running a tool that can only print an apology and idle."""
     js = _frontend_js()
     assert "function mcuHasDac(" in js and "applyDacAvailability" in js
-    assert 'e === "esp32" || e === "esp32s2"' in js, (
-        "mcuHasDac must not claim a DAC on the S3 or the RP2 boards")
+    assert 'e === "esp32"' in js, (
+        "mcuHasDac must not claim a DAC on the S2, the S3 or the RP2 boards")
 
 
 def test_the_watchdog_timeout_is_one_key_for_both_families():

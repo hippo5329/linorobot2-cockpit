@@ -67,12 +67,14 @@ def test_the_web_uis_dac_list_matches_the_firmware_condition():
     """One fact, stated twice: the panel's list and ADC_LUT_SUPPORTED agree."""
     gate = read(ADC_LUT_H)
     supported = gate.split("#define ADC_LUT_SUPPORTED 1", 1)[0]
-    assert "CONFIG_IDF_TARGET_ESP32S2" in supported
+    assert "defined(CONFIG_IDF_TARGET_ESP32)" in supported
+    assert "|| defined(CONFIG_IDF_TARGET_ESP32S2)" not in supported, (
+        "the S2 is out of the family: it must not enable ADC_LUT_SUPPORTED")
     js = read(os.path.join(REPO_ROOT, "web", "frontend", "app-adc.js"))
     fn = js[js.index("function mcuHasDac(env)"):]
     fn = fn[:fn.index("\n}")]
-    assert '"esp32"' in fn and '"esp32s2"' in fn
-    for absent in ("esp32s3", "pico", "picow", "pico2", "pico2w"):
+    assert '"esp32"' in fn
+    for absent in ("esp32s2", "esp32s3", "pico", "picow", "pico2", "pico2w"):
         assert f'"{absent}"' not in fn, f"{absent} has no hardware DAC"
 
 

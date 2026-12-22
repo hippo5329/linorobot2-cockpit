@@ -68,7 +68,6 @@ RP_ENV_RE = re.compile(r"pico", re.I)
 # ESP32-S3 / C3 place the bootloader at 0x0; the classic ESP32 at 0x1000.
 ESP_BOOTLOADER_OFFSETS = {
     "esp32": "0x1000",
-    "esp32s2": "0x1000",
     "esp32s3": "0x0",
     "esp32c3": "0x0",
     "esp32c6": "0x0",

@@ -1835,7 +1835,7 @@ def wait_for_port_return(port: str, before: str) -> bool:
 
 
 def esptool_before(port: str) -> list:
-    """`--before usb-reset` for a native-USB ESP32-S3/S2, nothing for a bridge board.
+    """`--before usb-reset` for a native-USB ESP32-S3, nothing for a bridge board.
 
     esptool picks its reset sequence from the USB ids it reads in sysfs for the
     port name. Inside a container the tty is a bind mount, so /sys/class/tty/<name>
@@ -1846,7 +1846,7 @@ def esptool_before(port: str) -> list:
     device number, so it knows the real board; tell esptool rather than let it guess.
     """
     family, chip, _ = mcu_identity.identify_port(port)
-    if family in ("esp32s3", "esp32s2") and "Native USB" in (chip or ""):
+    if family == "esp32s3" and "Native USB" in (chip or ""):
         log(f"    {chip}: esptool --before usb-reset")
         return ["--before", "usb-reset"]
     return []

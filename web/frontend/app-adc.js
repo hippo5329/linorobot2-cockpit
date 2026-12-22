@@ -161,12 +161,12 @@ function initAdcChart() {
 // Which silicon can build an ADC linearisation table at all.
 //
 // Sweeping a hardware DAC is the only way to measure the curve, and only the
-// classic ESP32 and the ESP32-S2 have one -- the ESP32-S3, the C-series and the
-// RP2040/RP2350 do not. adc_lut.h gates the whole facility on exactly this
-// condition: elsewhere the tool has no `adc` command, so the panel does not offer it.
+// classic ESP32 has one -- the ESP32-S3, the C-series and the RP2040/RP2350 do
+// not. adc_lut.h gates the whole facility on exactly this condition: elsewhere
+// the tool has no `adc` command, so the panel does not offer it.
 function mcuHasDac(env) {
   const e = String(env || "").toLowerCase();
-  return e === "esp32" || e === "esp32s2";
+  return e === "esp32";
 }
 
 // Hides the calibration tool wherever it cannot run, and says why rather than
@@ -183,7 +183,7 @@ function applyDacAvailability() {
   const adcNote = document.getElementById("tool-adc-note");
   if (adcNote) {
     adcNote.hidden = usable;
-    adcNote.textContent = usable ? "" : `ADC sweep: ${env || "this board"} has no hardware DAC (ESP32 / ESP32-S2 only).`;
+    adcNote.textContent = usable ? "" : `ADC sweep: ${env || "this board"} has no hardware DAC (ESP32 only).`;
   }
   const card = document.getElementById("adc-studio-card");
   if (card) {
@@ -194,7 +194,7 @@ function applyDacAvailability() {
     note.style.display = usable ? "none" : "";
     note.textContent = `${env || "this board"} has no hardware DAC, so it cannot `
       + "sweep one into an ADC pin to measure the curve. ADC calibration and the "
-      + "linearisation table are ESP32 / ESP32-S2 only.";
+      + "linearisation table are ESP32 only.";
   }
 }
 
