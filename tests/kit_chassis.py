@@ -45,6 +45,11 @@ KIT_CHASSIS = {
         "inverted": set(),
         "simulation": {"robot_mass", "motor_stall_amps"},
         "chassis": "MC200",
+        # The one key this design may differ on: the board's ESP32-S3 PCNT counts
+        # half-quadrature (attachHalfQuad, 2x), while the UNO Q's STM32 and the Pico 2's
+        # PIO count full-quadrature (4x), so the same MC200 motor that counts 887
+        # full-quadrature counts 444 here (120 rpm motor batches count ~473).
+        "kinematics_overrides": {"counts_per_rev": 444},
     },
 }
 
@@ -58,6 +63,8 @@ KIT_CHASSIS = {
 # 177 rpm on a 3S pack -- a 200 x 150 mm plate, 1.65 kg built. Measured on an MC200: a
 # tachometer for rpm and counts, the LiDAR (scripts/speed_check.py) for the wheel and the
 # spacing (the 0.209 / 0.096 m read off the kit's photo and drawing sum to within 2 %).
+# The 887 is a FULL-quadrature count (the UNO Q's STM32 and the Pico 2's PIO count 4x);
+# the ESP32-S3's PCNT counts half-quadrature, so yb_eet01 overrides counts_per_rev to 444.
 CHASSIS = {
     "MC200": {
         "kinematics": {

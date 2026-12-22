@@ -204,10 +204,12 @@ kinematics:
   stamped_cmd_vel: auto
   # The MC200 kit's numbers, as on the pico2_mecanum and unoq designs (tests/kit_chassis.py
   # holds all three to them): 80 mm mecanum wheels that roll as 75 mm, wheel centres
-  # 0.205 x 0.095 m, 177 rpm and 887 counts per wheel turn on a 3S pack, by tachometer.
-  # MC200s are sold with other gear motors too: one under this board has 120 rpm motors
-  # that count 473 and roll as 81.4 mm. Re-measure yours (the tool's motor test and
-  # scripts/speed_check.py).
+  # 0.205 x 0.095 m, 177 rpm on a 3S pack, by tachometer. counts_per_rev is HALF the kit's
+  # 887: this board's ESP32-S3 PCNT counts half-quadrature (attachHalfQuad, 2x), while the
+  # UNO Q's STM32 and the Pico 2's PIO count full-quadrature (4x), so the same motor that
+  # counts ~887 there counts ~444 here. MC200s are sold with other gear motors too: one
+  # under this board has 120 rpm motors that count ~473 half-quadrature here and roll as
+  # 81.4 mm. Re-measure yours (the tool's motor test and scripts/speed_check.py).
   wheel_diameter: 0.075
   lr_wheels_distance: 0.205
   fr_wheels_distance: 0.095
@@ -220,7 +222,10 @@ kinematics:
   # scripts/drivetrain_report.py, so it follows the load: this chassis at 3.5 kg
   # keeps 0.87, at 8 kg it would keep 0.71. It was 0.85 for every robot.
   max_rpm_ratio: 0.8
-  counts_per_rev: 887
+  # Half-quadrature on the ESP32-S3's PCNT (attachHalfQuad, 2x): half of the full-quadrature
+  # 887 the UNO Q / Pico 2 count for the same motor (tests/kit_chassis.py); 120 rpm MC200
+  # motor batches measure ~473 here.
+  counts_per_rev: 444
   pwm_bits: 10
   pwm_frequency: 20000
   # A 3S pack, the kit's. The board's stock divider reads 2S (battery above): for 3S or 4S

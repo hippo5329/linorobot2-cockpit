@@ -119,7 +119,9 @@ def test_kit_designs_share_their_chassis():
     The MC200 sits under three designs (the UNO Q, the Pico 2 mecanum and the Yahboom). Each file
     spells the chassis out, because every tool reads a design as plain YAML; this keeps
     the copies equal to kit_chassis.CHASSIS, so a re-measured wheel is changed once
-    there and the test names every design still on the old value.
+    there and the test names every design still on the old value. A design may carry a
+    named kinematics_overrides (the Yahboom's half-quadrature counts_per_rev: its
+    ESP32-S3 PCNT counts 2x, the UNO Q's STM32 and the Pico 2's PIO 4x).
     """
     seen = {}
     for name, params in _refs():
@@ -127,9 +129,12 @@ def test_kit_designs_share_their_chassis():
         if not (entry and entry.get("chassis")):
             continue
         want = CHASSIS[entry["chassis"]]
+        overrides = entry.get("kinematics_overrides", {})
         k = params.get("kinematics", {})
         for key, v in want["kinematics"].items():
-            assert k.get(key) == v, f"{name}: kinematics.{key}={k.get(key)}, the {entry['chassis']} is {v}"
+            want_v = overrides.get(key, v)
+            assert k.get(key) == want_v, \
+                f"{name}: kinematics.{key}={k.get(key)}, the {entry['chassis']} is {want_v}"
         geo = params.get("geometry") or {}
         for part, keys in want["geometry"].items():
             for key, v in keys.items():
