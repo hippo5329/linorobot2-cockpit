@@ -634,6 +634,51 @@ body:has(.console-wrap.console-hidden) { --console-reserve: 0px; }
   bottom: 40px;
 }
 
+/* Mecanum X-pattern note (app-mecanum-note.js): floating reminder, shown while
+   the active robot's base type is mecanum. Bottom-right, above the output dock
+   (--console-reserve is the dock's height, 0 while it is away), under the
+   toast and banners so it never covers a modal or the token prompt. */
+.mecanum-note {
+  position: fixed;
+  right: 16px;
+  bottom: calc(var(--console-reserve) + 14px);
+  z-index: 950;
+  width: 272px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-soft);
+  border-left: 3px solid var(--accent-warn);
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+.mecanum-note[hidden] { display: none; }
+.mecanum-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.mecanum-note-title { font-weight: 600; }
+.mecanum-note-close {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.mecanum-note-close:hover { color: var(--text-primary); background: var(--border-soft); }
+.mecanum-note svg { display: block; width: 100%; height: auto; margin: 4px 0 8px; }
+.mecanum-note-tip { color: var(--text-dim); line-height: 1.45; margin: 0 0 6px; }
+.mecanum-note-tip b { color: var(--text-primary); }
+.mecanum-note a { color: var(--accent-primary-hover); font-size: 12px; text-decoration: none; }
+.mecanum-note a:hover { text-decoration: underline; }
+
 /* Bringup health check results */
 .health-table {
   width: 100%;

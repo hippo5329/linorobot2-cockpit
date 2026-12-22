@@ -3263,6 +3263,48 @@ const int16_t ADC_LUT[4096] = { /* table */ };</code></pre>
 
 </main>
 
+<!-- Mecanum X-pattern note (app-mecanum-note.js): a floating reminder shown
+     whenever the active robot's base type is mecanum, dismissed with its close
+     button, and re-armed whenever the base type changes. Links to the wiki's
+     wheel-setup guide. -->
+<aside id="mecanum-x-note" class="mecanum-note" hidden aria-label="Mecanum wheel orientation tip">
+  <div class="mecanum-note-head">
+    <span class="mecanum-note-title">&#128756; Mecanum wheels: X pattern</span>
+    <button type="button" class="mecanum-note-close" aria-label="Dismiss" title="Dismiss">&times;</button>
+  </div>
+  <svg viewBox="0 0 220 172" role="img" aria-label="Top-down view of the four wheels: the top rollers form an X. FL and RR tilt one way, FR and RL tilt the other, and the two diagonals cross at the centre.">
+    <defs>
+      <g id="mn-wheel-slash">
+        <rect x="0" y="0" width="30" height="58" rx="6" fill="var(--bg-panel)" stroke="var(--text-dim)" stroke-width="1.5"/>
+        <line x1="3" y1="24" x2="27" y2="4" stroke="var(--text-dim)" stroke-width="2" stroke-linecap="round"/>
+        <line x1="3" y1="40" x2="27" y2="20" stroke="var(--text-dim)" stroke-width="2" stroke-linecap="round"/>
+        <line x1="3" y1="56" x2="27" y2="36" stroke="var(--text-dim)" stroke-width="2" stroke-linecap="round"/>
+      </g>
+      <g id="mn-wheel-backslash">
+        <rect x="0" y="0" width="30" height="58" rx="6" fill="var(--bg-panel)" stroke="var(--text-dim)" stroke-width="1.5"/>
+        <line x1="3" y1="4" x2="27" y2="24" stroke="var(--text-dim)" stroke-width="2" stroke-linecap="round"/>
+        <line x1="3" y1="20" x2="27" y2="40" stroke="var(--text-dim)" stroke-width="2" stroke-linecap="round"/>
+        <line x1="3" y1="36" x2="27" y2="56" stroke="var(--text-dim)" stroke-width="2" stroke-linecap="round"/>
+      </g>
+    </defs>
+    <text x="110" y="11" text-anchor="middle" font-size="9" letter-spacing="2" fill="var(--text-dim)">FRONT</text>
+    <text x="110" y="169" text-anchor="middle" font-size="9" letter-spacing="2" fill="var(--text-dim)">BACK</text>
+    <!-- the X: FL+RR and FR+RL, the two diagonals crossing at the centre -->
+    <line x1="31" y1="51" x2="189" y2="121" stroke="var(--accent-warn)" stroke-width="2" stroke-dasharray="5 4" opacity="0.85"/>
+    <line x1="189" y1="51" x2="31" y2="121" stroke="var(--accent-warn)" stroke-width="2" stroke-dasharray="5 4" opacity="0.85"/>
+    <use href="#mn-wheel-backslash" x="16" y="22"/>
+    <use href="#mn-wheel-slash" x="174" y="22"/>
+    <use href="#mn-wheel-slash" x="16" y="92"/>
+    <use href="#mn-wheel-backslash" x="174" y="92"/>
+    <text x="31" y="19" text-anchor="middle" font-size="9" fill="var(--text-dim)">FL</text>
+    <text x="189" y="19" text-anchor="middle" font-size="9" fill="var(--text-dim)">FR</text>
+    <text x="31" y="162" text-anchor="middle" font-size="9" fill="var(--text-dim)">RL</text>
+    <text x="189" y="162" text-anchor="middle" font-size="9" fill="var(--text-dim)">RR</text>
+  </svg>
+  <p class="mecanum-note-tip">Mount Mecanum wheels so the <b>top rollers form an X</b> pointing toward the center. An O-pattern breaks rotation and strafing.</p>
+  <a href="https://github.com/hippo5329/linorobot2-cockpit/wiki/Building-a-Real-Robot#mecanum-x-pattern-wheel-setup" target="_blank" rel="noopener">Wheel setup guide &#8599;</a>
+</aside>
+
 <div class="console-wrap console-hidden" id="console-wrap">
   <div class="console-header" id="console-header" title="Click header or toggle button to shrink/expand terminal into one line">
     <span class="console-icon">💻</span>
@@ -3441,6 +3483,7 @@ podman run --rm hello-world</code></pre>
 <script src="app-presets.js"></script>
 <script src="rosviz.js"></script>
 <script src="webserial.js"></script>
+<script src="app-mecanum-note.js"></script>
 <!-- micro-ROS Agent Port Conflict Modal -->
 
 </body>
