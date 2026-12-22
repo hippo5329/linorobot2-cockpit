@@ -7,11 +7,13 @@
 # images go to that server's own container registry (<host>/<owner>/<image>,
 # pushed with the REGISTRY_TOKEN secret, a package-scoped token) and the archives
 # to its release (scripts/publish_release_assets.py). Test there first; push the
-# tag to github.com only once the candidate has passed.
+# tag to github.com only once the release has passed hardware testing.
 #
-# Triggered by a datestamped tag:
-#   git tag 20260918 && git push origin 20260918        # release
-#   git tag rc-20260918 && git push origin rc-20260918  # candidate (prerelease)
+# Triggered by a plain datestamped tag -- YYYYMMDD, or YYYYMMDD.N when the same
+# day is re-cut (e.g. 20260918, 20260918.1):
+#   git tag 20260918 && git push origin 20260918
+# Tag on the forge (origin) first, build and test from there, then push the same
+# tag to github.com as a regular (non-prerelease) release.
 #
 # workflow_dispatch rebuilds and republishes the IMAGES only, refreshing the
 # floating tags (:jazzy, :lyrical, :latest) without touching firmware archives
@@ -20,7 +22,7 @@ name: Release
 
 on:
   push:
-    tags: ['[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]', 'rc-*']
+    tags: ['[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]', '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].*']
   workflow_dispatch:
 
 env:
@@ -287,7 +289,7 @@ jobs:
         if: github.server_url == 'https://github.com'
         with:
           files: dist/*.tar.gz
-          prerelease: ${{ startsWith(github.ref_name, 'rc-') }}
+          prerelease: false
           generate_release_notes: true
       # A self-hosted forge: the same pruning and upload, through its /api/v1
       # release API. This job never checks the repo out, so fetch the script.

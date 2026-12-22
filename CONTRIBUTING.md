@@ -76,9 +76,14 @@ published nothing. Say plainly what you ran, on which board, and what you did no
 
 ## Releases
 
-Release candidates are `rc-YYYYMMDD` branches and tags with a two-week freeze; releases are
-datestamped `YYYYMMDD` tags. A release publishes the firmware archives and the container
-images, so CI must be green before one is cut. See the release workflow and wiki documentation.
+Releases are plain datestamped `YYYYMMDD` tags (`YYYYMMDD.N` when the same day
+is recut, e.g. `20261222.1`). Tag on the self-hosted forge (`origin`) first,
+which builds the firmware archives and container images; test on hardware from
+there; then push `main` and the tag to GitHub (`github`) as a regular,
+non-prerelease release once hardware testing passes and the user orders it.
+A release publishes the
+firmware archives and the container images, so CI must be green before one is
+cut. See the release workflow and wiki documentation.
 
 ## Where things are
 

@@ -7,8 +7,9 @@ forge runs the same workflow and lands here instead:
     publish_release_assets.py <server_url> <owner/repo> <tag> <dist dir>
 
 with the job token in GITHUB_TOKEN. It creates the release for <tag> when there is
-none (an rc-* tag is a prerelease), deletes every linorobot2-firmware-*.tar.gz this
-cut did not produce (a re-cut candidate must not keep a stale archive beside the
+none (releases are regular datestamped YYYYMMDD / YYYYMMDD.N tags, never
+prereleases), deletes every linorobot2-firmware-*.tar.gz this
+cut did not produce (a re-cut must not keep a stale archive beside the
 fresh ones -- the reason the GitHub path prunes too), and uploads each archive,
 replacing one of the same name.
 """
@@ -53,7 +54,9 @@ def main():
     files = sorted(glob.glob(os.path.join(dist, ASSET_PREFIX + "*.tar.gz")))
     if not files:
         sys.exit("no firmware archives in " + dist)
-    pre = tag.startswith("rc-")
+    # Every release is a regular (non-prerelease) datestamped tag; a legacy rc-*
+    # release re-cut under the old policy is flipped back to regular.
+    pre = False
 
     st, rel = call("GET", f"{api}/tags/{tag}", token)
     if st == 404:

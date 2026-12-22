@@ -18,8 +18,10 @@ checked against the sha256 in its manifest.json before the directory is used.
 
 Which release: `--version`, else the `VERSION` file at the repo root. A version
 ending in `-dev`, and any version with no release of its own, resolve to the
-newest published release -- prereleases included, so a checkout during an
-`rc-YYYYMMDD` freeze finds the candidate's assets instead of 404ing.
+newest published release -- datestamped `YYYYMMDD` (or `YYYYMMDD.N` for a
+same-day recut); the release list includes prereleases too (legacy `rc-*`
+releases), so a checkout whose tag is not published yet finds the newest
+release's assets instead of 404ing.
 
 COCKPIT_FIRMWARE_MIRROR (optional, a comma-separated list of base URLs) names LAN
 copies of the release assets, laid out as `<base>/<tag>/<asset>`. Each is tried
@@ -30,8 +32,8 @@ either way.
 COCKPIT_RELEASE_SERVER (optional, default https://github.com) is the forge the
 release lives on. A self-hosted server that runs the same release workflow serves
 its assets at the same `<server>/<repo>/releases/download/<tag>/<asset>` path and
-lists its releases at `<server>/api/v1/repos/<repo>/releases`: set it to fetch a
-candidate there before it is published on GitHub.
+lists its releases at `<server>/api/v1/repos/<repo>/releases`: set it to test a
+release there before it is published on GitHub.
 """
 import argparse
 import hashlib
@@ -195,8 +197,9 @@ def newest_release_tag(repo: str) -> str:
     The newest published release, prereleases included.
 
     `releases/latest` cannot be used: GitHub excludes prereleases from it, so
-    during a candidate freeze -- the only release being `rc-YYYYMMDD` -- it
-    answers 404 and every prebuilt fetch fails.
+    whenever the newest published release is one of the legacy `rc-*`
+    prereleases it answers 404 and every prebuilt fetch fails. The list endpoint
+    answers either way, so it is what this uses.
     """
     url = releases_api_url(repo)
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
@@ -246,7 +249,7 @@ def fetch(profile: str, version: str = None, repo: str = DEFAULT_REPO,
     The archive is re-downloaded on every call when the network allows; the
     cached copy is an offline fallback, not a fast path. It used to be the
     other way round -- a hit needed only `manifest.json` to exist -- and that
-    is unfixable by keying on the release name, because a candidate tag gets
+    is unfixable by keying on the release name, because a release tag gets
     re-cut in place: `rc-20260919` was force-moved and its assets replaced
     under the same name on 2026-09-19, so name and content had already come
     apart. verify() cannot catch it either: it checks the cached files against
@@ -306,8 +309,9 @@ def fetch(profile: str, version: str = None, repo: str = DEFAULT_REPO,
     tried = []
     for candidate in (version, None):
         if candidate is None:
-            # VERSION names a release that is not published (typically the tree is
-            # on `20260918` while only the candidate `rc-20260918` exists). Fall
+            # VERSION names a release that is not published (typically the tree
+            # is on a `-dev` version whose datestamped tag has not been pushed
+            # to this server yet). Fall
             # back to the newest release rather than failing the pipeline.
             candidate = newest_release_tag(repo)
             if candidate in tried:
