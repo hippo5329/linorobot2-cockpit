@@ -166,6 +166,26 @@ def test_a_forwarded_lidar_rides_out_one_wifi_gap():
     assert not lidar_check.forwarded({"base_controller": {"lidar": {"comm_mode": "serial"}}})
 
 
+def test_a_topic_lidar_rides_out_one_micro_ros_gap():
+    # MC200-UNOQ, 2026-12-23: the LD19 is on the STM32 and reaches /scan as raw_scan
+    # over the 2 Mbaud micro-ROS link (comm_mode topic, not udp). Under SLAM + Nav2
+    # the delivery gapped for >1.0 s -- collision_monitor stopped and resumed, but
+    # the guard's 1.0 s latch ended the exploration. A topic scan is forwarded, so
+    # it gets the forwarded stale floor; a gap past it, or a rate that stays low,
+    # still trips.
+    gap = _stamps(10.0, 5, end=98.5)                       # then 1.5 s of nothing
+    assert "stopped" in mg.scan_fault(gap, 100.0, 10.0, started=90.0, stale_s=mg.scan_stale_s(10.0))
+    assert mg.scan_fault(gap, 100.0, 10.0, started=90.0,
+                         stale_s=mg.scan_stale_s(10.0, forwarded=True)) == ""
+    long_gap = _stamps(10.0, 5, end=97.5)                  # then 2.5 s of nothing
+    assert "stopped" in mg.scan_fault(long_gap, 100.0, 10.0, started=90.0,
+                                      stale_s=mg.scan_stale_s(10.0, forwarded=True))
+    assert lidar_check.forwarded({"base_controller": {"lidar": {"model": "ld19", "comm_mode": "topic"}}})
+    # the rate floor is unchanged: a link that gaps often still fails it
+    assert mg.scan_fault(_stamps(7.0, 5), 100.0, 10.0, started=90.0,
+                         stale_s=mg.scan_stale_s(10.0, forwarded=True)) != ""
+
+
 # ---- the battery: by its voltage when the percentage is NaN, judged on a median ----
 
 def test_a_nan_percentage_is_read_from_the_voltage():

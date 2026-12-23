@@ -71,9 +71,14 @@ def expected_hz(params: dict) -> float:
 
 
 def forwarded(params: dict) -> bool:
-    """True when the board forwards the LiDAR over the network (lidar.comm_mode udp)."""
+    """True when the board forwards the LiDAR off the MCU, rather than the robot
+    computer reading it directly (lidar.comm_mode udp over Wi-Fi, or topic as
+    raw_scan over the micro-ROS link). Both leave the MCU over a shared link, so
+    a scheduling/IO burst on the robot computer can gap delivery while the
+    LiDAR itself keeps spinning -- the motion guard holds such a scan to the
+    longer stale floor (SCAN_STALE_FORWARDED_S), not the direct-read one."""
     lidar = ((params or {}).get("base_controller") or {}).get("lidar") or {}
-    return isinstance(lidar, dict) and str(lidar.get("comm_mode", "")).strip().lower() == "udp"
+    return isinstance(lidar, dict) and str(lidar.get("comm_mode", "")).strip().lower() in ("udp", "topic")
 
 
 def window_rate(stamps: list, now: float, window: float = RATE_WINDOW_S) -> float:

@@ -62,9 +62,13 @@ import lidar_check  # noqa: E402  (no ROS: the floor bring-up judges by)
 SCAN_RATE_SHARE = lidar_check.RATE_FLOOR_SHARE     # of the model's rate
 SCAN_WINDOW_S = lidar_check.RATE_WINDOW_S
 SCAN_STALE_S = 1.0
-# A LiDAR forwarded by the board over Wi-Fi (lidar.comm_mode udp) arrives in bursts: the
-# GenDrv's link has measured gaps of 0.5-2 s with the rate over 5 s still whole. One such gap is
-# the link, not a dead LiDAR; a link that gaps often fails the rate floor anyway.
+# A LiDAR forwarded by the board (lidar.comm_mode udp over Wi-Fi, or topic as raw_scan
+# over the micro-ROS link) arrives in bursts: the GenDrv's Wi-Fi link has measured gaps
+# of 0.5-2 s with the rate over 5 s still whole, and the UNO Q's 2 Mbaud micro-ROS link
+# gapped /scan for >1.0 s under SLAM + Nav2 on 2026-12-23 (collision_monitor, at the
+# same 1.0 s, stopped and then resumed; the guard's latch ended the run). One such gap
+# is the link, not a dead LiDAR; a link that gaps often fails the rate floor anyway,
+# and collision_monitor still stops motion during the gap itself.
 SCAN_STALE_FORWARDED_S = 2.0
 # A depth camera's scan, when it is /scan (depth_camera.scan_source "depth"), must keep up
 # with the LiDAR class Nav2 is tuned for: the floor is SCAN_RATE_SHARE of this, 8 Hz. Its own
@@ -126,7 +130,8 @@ def scan_rate(stamps: list, now: float, window: float = SCAN_WINDOW_S) -> float:
 def scan_stale_s(hz: float, forwarded: bool = False) -> float:
     """How old the last scan may be: three of the LiDAR's own periods (a 5 Hz LiDAR's normal
     0.2 s gap plus jitter tripped nothing at 1 s, but a 2 Hz one would), never under 1 s --
-    or SCAN_STALE_FORWARDED_S for a LiDAR the board forwards over Wi-Fi."""
+    or SCAN_STALE_FORWARDED_S for a LiDAR the board forwards (udp over Wi-Fi, or topic
+    over the micro-ROS link)."""
     floor = SCAN_STALE_FORWARDED_S if forwarded else SCAN_STALE_S
     return max(floor, 3.0 / hz) if hz > 0 else floor
 
