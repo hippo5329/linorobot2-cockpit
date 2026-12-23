@@ -736,12 +736,13 @@ class _World:
     """A robot that moves as commanded; /odom at 50 Hz and a scan at 10 Hz, each until its
     stop time (time.monotonic())."""
 
-    def __init__(self, odom_for=math.inf, scan_for=math.inf, ranges=None):
+    def __init__(self, odom_for=math.inf, scan_for=math.inf, ranges=None, creep=0.0):
         now = __import__("time").monotonic()
         self.odom_stop, self.scan_stop = now + odom_for, now + scan_for
         self.pose, self.cmd, self.cmds = [0.0, 0.0, 0.0], (0.0, 0.0, 0.0), []
         self.t = self.t_odom = self.t_scan = now
         self.ranges = ranges if ranges is not None else [2.0] * 360
+        self.creep = creep      # at <= 0.06 m/s commanded, move at this fraction of it
         self.r = None
 
     def publish(self, m):
@@ -759,6 +760,8 @@ class _World:
         now = _t.monotonic()
         dt, self.t = now - self.t, now
         vx, vy, wz = self.cmd
+        if self.creep and math.hypot(vx, vy) <= 0.06:
+            vx, vy = vx * self.creep, vy * self.creep
         x, y, yaw = self.pose
         self.pose = [x + (vx * math.cos(yaw) - vy * math.sin(yaw)) * dt,
                      y + (vx * math.sin(yaw) + vy * math.cos(yaw)) * dt, yaw + wz * dt]
@@ -816,6 +819,24 @@ def test_a_step_with_both_alive_completes():
     r.spin(0.2)
     assert r.drive(0.03, 1.0, 0.20) is True
     assert w.pose[0] >= 0.03
+
+
+def test_a_slide_that_creeps_in_reverse_boosts_and_finishes(capsys):
+    # MC200-UNOQ, 2026-12-23: the unguarded return slide fell to 0.006-0.009 m/s at
+    # LIN_MPS and timed out at 0.28/0.40 m on Jazzy. A base that creeps at 30% of a
+    # <= 0.06 m/s command must be boosted (capped at SLIDE_BOOST_MPS) and finish,
+    # not crawl for the whole timeout.
+    import time as _t
+    w = _World(creep=0.3)
+    r = _ros_robot(w)
+    r.spin(0.2)
+    t0 = _t.monotonic()
+    assert r.slide(0.15, math.pi, 0.30, guard=False) is True
+    assert _t.monotonic() - t0 < 10.0
+    speeds = [math.hypot(c[0], c[1]) for c in w.cmds]
+    assert max(speeds) == pytest.approx(clearance.SLIDE_BOOST_MPS, abs=1e-9)
+    assert "slide boost" in capsys.readouterr().out
+    assert math.hypot(w.pose[0], w.pose[1]) >= 0.15
 
 
 def test_wait_odom_wants_a_pose_newer_than_the_call():

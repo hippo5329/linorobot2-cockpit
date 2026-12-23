@@ -68,6 +68,16 @@ import scan_match  # noqa: E402
 
 STEP_M = 0.05          # one inch
 LIN_MPS = 0.05         # inching speed
+# slide(): a geared mecanum base creeps in reverse at LIN_MPS -- MC200-UNOQ, 2026-12-23:
+# the forward slide held ~0.032 m/s, but the unguarded return (heading + pi) fell from
+# 0.026 to 0.006-0.009 m/s and timed out at 0.28/0.40 m on Jazzy (Rolling recovered to
+# 0.022 m/s and finished). The heading hold cannot do that: vx**2 + vy**2 is LIN_MPS**2
+# for any err. So when a 2 s interval moves at under half LIN_MPS, after 4 s, slide()
+# boosts to this cap -- still inching, still under every LiDAR/odom guard -- and drops
+# back when an interval recovers.
+SLIDE_BOOST_MPS = 0.10
+SLIDE_BOOST_FRACTION = 0.5
+SLIDE_BOOST_AFTER_S = 4.0
 ANG_RPS = 0.35         # turning speed while inching
 HEADINGS_DEG = 15      # candidate step headings
 STOP_MARGIN_M = 0.08   # stop when a return is this close to the robot's circle ahead
@@ -653,7 +663,9 @@ class Robot:
         if start is None:
             print("  ❌ no /odom: cannot close a move")
             return False
-        end = time.time() + (timeout or dist / LIN_MPS + 8.0)
+        t0 = time.time()
+        end = t0 + (timeout or dist / LIN_MPS * 3 + 10.0)
+        last_log, last_disp, boosted = t0, 0.0, False
         while time.time() < end:
             self.pump(0.05)
             why = self.stale(guarded=guard)
@@ -661,15 +673,33 @@ class Robot:
                 self.stop()
                 print(f"  ❌ move stopped: {why}")
                 return False
-            if math.hypot(self.odom[0] - start[0], self.odom[1] - start[1]) >= dist:
+            disp = math.hypot(self.odom[0] - start[0], self.odom[1] - start[1])
+            if disp >= dist:
                 self.stop()
                 return True
+            now = time.time()
+            if now - last_log >= 2.0:
+                rate = (disp - last_disp) / (now - last_log)
+                last_log, last_disp = now, disp
+                print(f"  slide progress: {disp:.3f}/{dist:.3f} m after {last_log - t0:.1f} s")
+                # Reverse creep at LIN_MPS (see SLIDE_BOOST_MPS): boost only once the
+                # first 2 s -- breakaway, not creep -- are behind, and only on a slow
+                # interval; drop back as soon as an interval recovers.
+                if now - t0 >= SLIDE_BOOST_AFTER_S and rate < SLIDE_BOOST_FRACTION * LIN_MPS:
+                    if not boosted:
+                        boosted = True
+                        print(f"  slide boost: {rate:.4f} m/s < {SLIDE_BOOST_FRACTION * LIN_MPS:.3f} m/s "
+                              f"-- inching at {SLIDE_BOOST_MPS:.2f} m/s until it recovers")
+                elif boosted and rate >= SLIDE_BOOST_FRACTION * LIN_MPS:
+                    boosted = False
+                    print(f"  slide boost off: {rate:.4f} m/s recovered")
             # hold the heading, and the line in the start frame: a mecanum slide with no
             # correction turned MC200 -9.8 deg over 0.70 m (2026-10-15)
             err = scan_match.wrap(self.odom[2] - start[2])
             wz = max(-HOLD_MAX_RPS, min(HOLD_MAX_RPS, -HOLD_GAIN * err))
-            vx = LIN_MPS * math.cos(heading - err)
-            vy = LIN_MPS * math.sin(heading - err)
+            speed = SLIDE_BOOST_MPS if boosted else LIN_MPS
+            vx = speed * math.cos(heading - err)
+            vy = speed * math.sin(heading - err)
             if guard and self.scan is not None:
                 b = path_blocked(self.scan_points(), vx, vy, radius)
                 if b:
