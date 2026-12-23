@@ -1,0 +1,108 @@
+// lino_xrce_session.h -- native Micro-XRCE-DDS session for lino_xrce.
+//
+// Wraps uxrSession + a custom UDP transport (uxr_init_custom_transport),
+// ping (uxr_ping_agent_attempts), session creation, best-effort + reliable
+// output/input streams, participant creation (domain_id), topic + publisher
+// + datawriter XML creation (rt/<topic>, exact ROS 2 DDS type name, QoS
+// reliability/history/depth), subscriber + datareader XML creation,
+// uxr_sync_session time sync, publish helpers, and on_topic dispatch for
+// geometry_msgs/Twist and geometry_msgs/TwistStamped.
+//
+// Depends only on Micro-XRCE-DDS-Client + Micro-CDR + lino_xrce_msgs.h.
+// The transport here is POSIX UDP (host / Sim MCU). Phase 3 replaces the
+// four transport callbacks with the board's serial / WiFiUDP ones; the
+// session and entity code above them is unchanged.
+#ifndef LINO_XRCE_SESSION_H
+#define LINO_XRCE_SESSION_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <uxr/client/client.h>
+#include <uxr/client/util/ping.h>
+#include <uxr/client/profile/transport/custom/custom_transport.h>
+#include "lino_xrce_msgs.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define LINO_XRCE_MAX_ENTITIES 32
+#define LINO_XRCE_STREAM_BUF 4096
+
+typedef struct {
+    uxrSession session;
+    uxrCustomTransport transport;
+    uint8_t out_be_buf[LINO_XRCE_STREAM_BUF];
+    uint8_t out_rel_buf[LINO_XRCE_STREAM_BUF];
+    uint8_t in_rel_buf[LINO_XRCE_STREAM_BUF];
+    uxrStreamId out_be;
+    uxrStreamId out_rel;
+    uxrStreamId in_be;
+    uxrStreamId in_rel;
+    uxrObjectId participant;
+    uint16_t domain_id;
+    uint32_t key;
+    char agent_ip[64];
+    uint16_t agent_port;
+    int sock; /* POSIX UDP socket, -1 when closed */
+    bool connected;
+    uint16_t next_id; /* per-type entity counter, starting at 1 */
+    /* Twist / TwistStamped dispatch */
+    void (*on_twist)(void *user, const geometry_msgs__msg__Twist *msg);
+    void *on_twist_user;
+    void (*on_twist_stamped)(void *user, const geometry_msgs__msg__TwistStamped *msg);
+    void *on_twist_stamped_user;
+    geometry_msgs__msg__Twist twist_in;
+    geometry_msgs__msg__TwistStamped twist_stamped_in;
+    char twist_stamped_frame[64];
+    uint16_t twist_request_id;
+    uint16_t twist_stamped_request_id;
+    bool have_twist_request;
+    bool have_twist_stamped_request;
+} lino_xrce_session_t;
+
+void lino_xrce_session_init(lino_xrce_session_t *s, const char *agent_ip,
+                            uint16_t agent_port, uint16_t domain_id, uint32_t key);
+bool lino_xrce_session_ping(lino_xrce_session_t *s, int timeout_ms, uint8_t attempts);
+bool lino_xrce_session_connect(lino_xrce_session_t *s);
+bool lino_xrce_session_create_publisher(lino_xrce_session_t *s, const char *topic,
+                                        const char *dds_type, bool reliable,
+                                        uint32_t depth, uxrObjectId *datawriter_out);
+bool lino_xrce_session_create_subscriber(lino_xrce_session_t *s, const char *topic,
+                                         const char *dds_type, bool reliable,
+                                         uint32_t depth, uxrObjectId *datareader_out,
+                                         uint16_t *request_id_out);
+bool lino_xrce_session_write(lino_xrce_session_t *s, uxrObjectId datawriter,
+                             ucdrBuffer *ub, uint32_t len, bool reliable);
+bool lino_xrce_session_publish(lino_xrce_session_t *s, uxrObjectId datawriter,
+                               bool reliable, bool (*serialize)(ucdrBuffer *, const void *),
+                               const void *msg);
+bool lino_xrce_session_spin(lino_xrce_session_t *s, int timeout_ms);
+bool lino_xrce_session_sync(lino_xrce_session_t *s, int timeout_ms);
+int64_t lino_xrce_session_epoch_nanos(lino_xrce_session_t *s);
+bool lino_xrce_session_close(lino_xrce_session_t *s);
+void lino_xrce_session_set_twist_callback(lino_xrce_session_t *s,
+    void (*cb)(void *user, const geometry_msgs__msg__Twist *msg), void *user);
+void lino_xrce_session_set_twist_stamped_callback(lino_xrce_session_t *s,
+    void (*cb)(void *user, const geometry_msgs__msg__TwistStamped *msg), void *user);
+
+/* DDS type names (exact ROS 2 dds_ names used by the agent / rmw). */
+#define LINO_DDS_ODOMETRY "nav_msgs::msg::dds_::Odometry_"
+#define LINO_DDS_IMU "sensor_msgs::msg::dds_::Imu_"
+#define LINO_DDS_MAGNETIC_FIELD "sensor_msgs::msg::dds_::MagneticField_"
+#define LINO_DDS_BATTERY_STATE "sensor_msgs::msg::dds_::BatteryState_"
+#define LINO_DDS_BOOL "std_msgs::msg::dds_::Bool_"
+#define LINO_DDS_RANGE "sensor_msgs::msg::dds_::Range_"
+#define LINO_DDS_FLUID_PRESSURE "sensor_msgs::msg::dds_::FluidPressure_"
+#define LINO_DDS_TEMPERATURE "sensor_msgs::msg::dds_::Temperature_"
+#define LINO_DDS_RELATIVE_HUMIDITY "sensor_msgs::msg::dds_::RelativeHumidity_"
+#define LINO_DDS_UINT8_MULTI_ARRAY "std_msgs::msg::dds_::UInt8MultiArray_"
+#define LINO_DDS_UINT32_MULTI_ARRAY "std_msgs::msg::dds_::UInt32MultiArray_"
+#define LINO_DDS_TWIST "geometry_msgs::msg::dds_::Twist_"
+#define LINO_DDS_TWIST_STAMPED "geometry_msgs::msg::dds_::TwistStamped_"
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* LINO_XRCE_SESSION_H */

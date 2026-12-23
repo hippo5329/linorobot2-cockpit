@@ -1,0 +1,4 @@
+#ifndef LINO_XRCE_COMPAT_RCL_ERROR_HANDLING_H
+#define LINO_XRCE_COMPAT_RCL_ERROR_HANDLING_H
+#include "rcl/rcl.h"
+#endif

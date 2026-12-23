@@ -1,0 +1,275 @@
+// lino_xrce_compat.cpp -- LINO_XRCE_NATIVE rcl/rclc/rmw compatibility layer.
+// Implements the subset of rcl/rclc/rmw_microxrcedds that firmware/src/main.cpp
+// and common/lib use, on top of lino_xrce_session (Micro-XRCE-DDS-Client +
+// Micro-CDR only). No rcl, rclc, rmw, rosidl or colcon anywhere in this file.
+#include <cstring>
+#include <cstdlib>
+#include <ctime>
+#include <chrono>
+#include "rcl/rcl.h"
+#include "rclc/rclc.h"
+#include "rclc/executor.h"
+#include "rmw_microros/rmw_microros.h"
+#include "micro_ros_utilities/string_utilities.h"
+#include "lino_xrce_session.h"
+#include "mcu_env.h"
+
+extern "C" int64_t uxr_millis(void);
+extern "C" int64_t uxr_nanos(void);
+
+namespace {
+lino_xrce_session_t g_session;
+bool g_session_ready = false;
+bool g_time_synced = false;
+int g_domain_id = 0;
+char g_agent_ip[64] = "127.0.0.1";
+uint16_t g_agent_port = 8888;
+
+enum Kind {
+    K_ODOMETRY, K_IMU, K_MAG, K_BATTERY, K_BOOL, K_RANGE, K_PRESSURE,
+    K_TEMPERATURE, K_HUMIDITY, K_U8, K_U32, K_TWIST, K_TWIST_STAMPED
+};
+
+void on_twist(void *user, const geometry_msgs__msg__Twist *msg)
+{
+    rcl_subscription_t *sub = (rcl_subscription_t *)user;
+    if (sub && sub->msg_out) {
+        *(geometry_msgs__msg__Twist *)sub->msg_out = *msg;
+        sub->pending = true;
+    }
+}
+void on_twist_stamped(void *user, const geometry_msgs__msg__TwistStamped *msg)
+{
+    rcl_subscription_t *sub = (rcl_subscription_t *)user;
+    if (sub && sub->msg_out) {
+        *(geometry_msgs__msg__TwistStamped *)sub->msg_out = *msg;
+        sub->pending = true;
+    }
+}
+
+bool ensure_session(void)
+{
+    if (g_session_ready) return true;
+    lino_xrce_session_init(&g_session, g_agent_ip, g_agent_port, (uint16_t)g_domain_id, 0x4C494E4F);
+    lino_xrce_session_set_twist_callback(&g_session, on_twist, nullptr);
+    lino_xrce_session_set_twist_stamped_callback(&g_session, on_twist_stamped, nullptr);
+    if (!lino_xrce_session_connect(&g_session)) return false;
+    g_session_ready = true;
+    return true;
+}
+
+#define TS_DEF(Type, Dds, Kind, Ser) \
+    const rosidl_message_type_support_t *lino_xrce_type_support_##Type(void) \
+    { static const rosidl_message_type_support_t ts = { Dds, Kind, (bool (*)(ucdrBuffer *, const void *))Ser }; return &ts; }
+} // namespace
+
+extern "C" {
+TS_DEF(Odometry, LINO_DDS_ODOMETRY, K_ODOMETRY, lino_xrce_serialize_Odometry)
+TS_DEF(Imu, LINO_DDS_IMU, K_IMU, lino_xrce_serialize_Imu)
+TS_DEF(MagneticField, LINO_DDS_MAGNETIC_FIELD, K_MAG, lino_xrce_serialize_MagneticField)
+TS_DEF(BatteryState, LINO_DDS_BATTERY_STATE, K_BATTERY, lino_xrce_serialize_BatteryState)
+TS_DEF(Bool, LINO_DDS_BOOL, K_BOOL, lino_xrce_serialize_Bool)
+TS_DEF(Range, LINO_DDS_RANGE, K_RANGE, lino_xrce_serialize_Range)
+TS_DEF(FluidPressure, LINO_DDS_FLUID_PRESSURE, K_PRESSURE, lino_xrce_serialize_FluidPressure)
+TS_DEF(Temperature, LINO_DDS_TEMPERATURE, K_TEMPERATURE, lino_xrce_serialize_Temperature)
+TS_DEF(RelativeHumidity, LINO_DDS_RELATIVE_HUMIDITY, K_HUMIDITY, lino_xrce_serialize_RelativeHumidity)
+TS_DEF(UInt8MultiArray, LINO_DDS_UINT8_MULTI_ARRAY, K_U8, lino_xrce_serialize_UInt8MultiArray)
+TS_DEF(UInt32MultiArray, LINO_DDS_UINT32_MULTI_ARRAY, K_U32, lino_xrce_serialize_UInt32MultiArray)
+TS_DEF(Twist, LINO_DDS_TWIST, K_TWIST, lino_xrce_serialize_Twist)
+TS_DEF(TwistStamped, LINO_DDS_TWIST_STAMPED, K_TWIST_STAMPED, lino_xrce_serialize_TwistStamped)
+
+rcl_allocator_t rcl_get_default_allocator(void) { rcl_allocator_t a{}; return a; }
+rcl_init_options_t rcl_get_zero_initialized_init_options(void) { rcl_init_options_t o{}; return o; }
+rcl_ret_t rcl_init_options_init(rcl_init_options_t *o, rcl_allocator_t) { (void)o; return RCL_RET_OK; }
+rcl_ret_t rcl_init_options_set_domain_id(rcl_init_options_t *o, size_t d) { o->domain_id = (int)d; g_domain_id = (int)d; return RCL_RET_OK; }
+rcl_ret_t rcl_init_options_fini(rcl_init_options_t *) { return RCL_RET_OK; }
+rcl_context_t *rcl_context_get_rmw_context(rcl_context_t *c) { return c; }
+rcl_ret_t rcl_node_fini(rcl_node_t *) { return RCL_RET_OK; }
+rcl_ret_t rcl_publisher_fini(rcl_publisher_t *p, rcl_node_t *) { p->valid = false; return RCL_RET_OK; }
+rcl_ret_t rcl_subscription_fini(rcl_subscription_t *s, rcl_node_t *) { s->valid = false; return RCL_RET_OK; }
+rcl_ret_t rcl_timer_fini(rcl_timer_t *t) { t->valid = false; return RCL_RET_OK; }
+
+rcl_ret_t rcl_publish(rcl_publisher_t *pub, const void *msg, void *)
+{
+    if (!pub->valid || !g_session_ready) return RCL_RET_ERROR;
+    if (!pub->serialize) return RCL_RET_ERROR;
+    return lino_xrce_session_publish(&g_session, pub->datawriter, pub->reliable, pub->serialize, msg)
+        ? RCL_RET_OK : RCL_RET_ERROR;
+}
+
+rcl_ret_t rclc_support_init_with_options(rclc_support_t *support, uint64_t, const char *,
+                                         rcl_init_options_t *init_options, rcl_allocator_t *)
+{
+    (void)support; (void)init_options;
+    // Agent address from the env partition (same keys as uros_transport).
+    const char *ip = envGet("agent_ip", "127.0.0.1");
+    if (ip && ip[0]) std::snprintf(g_agent_ip, sizeof(g_agent_ip), "%s", ip);
+    g_agent_port = (uint16_t)envU16("agent_port", 8888);
+    if (!ensure_session()) return RCL_RET_ERROR;
+    return RCL_RET_OK;
+}
+rcl_ret_t rclc_support_fini(rclc_support_t *)
+{
+    if (g_session_ready) { lino_xrce_session_close(&g_session); g_session_ready = false; }
+    return RCL_RET_OK;
+}
+rcl_ret_t rclc_node_init_default(rcl_node_t *node, const char *, const char *, rclc_support_t *)
+{ node->impl = nullptr; return RCL_RET_OK; }
+
+static rcl_ret_t init_pub(rcl_publisher_t *pub, const rosidl_message_type_support_t *ts,
+                          const char *topic, bool reliable)
+{
+    if (!ensure_session()) return RCL_RET_ERROR;
+    pub->reliable = reliable; pub->kind = ts->kind; pub->serialize = ts->serialize; pub->valid = false;
+    uxrObjectId dw;
+    if (!lino_xrce_session_create_publisher(&g_session, topic, ts->dds_type, reliable, 1, &dw))
+        return RCL_RET_ERROR;
+    pub->datawriter = dw; pub->valid = true;
+    return RCL_RET_OK;
+}
+rcl_ret_t rclc_publisher_init_default(rcl_publisher_t *p, const rcl_node_t *, const rosidl_message_type_support_t *ts, const char *t)
+{ return init_pub(p, ts, t, true); }
+rcl_ret_t rclc_publisher_init_best_effort(rcl_publisher_t *p, const rcl_node_t *, const rosidl_message_type_support_t *ts, const char *t)
+{ return init_pub(p, ts, t, false); }
+
+static rcl_ret_t init_sub(rcl_subscription_t *sub, const rosidl_message_type_support_t *ts,
+                          const char *topic, bool reliable)
+{
+    if (!ensure_session()) return RCL_RET_ERROR;
+    sub->kind = ts->kind; sub->valid = false; sub->pending = false; sub->msg_out = nullptr;
+    uxrObjectId dr; uint16_t req;
+    if (!lino_xrce_session_create_subscriber(&g_session, topic, ts->dds_type, reliable, 1, &dr, &req))
+        return RCL_RET_ERROR;
+    sub->datareader = dr; sub->valid = true;
+    // Bind the session dispatch to this subscription object.
+    if (ts->kind == K_TWIST) lino_xrce_session_set_twist_callback(&g_session, on_twist, sub);
+    if (ts->kind == K_TWIST_STAMPED) lino_xrce_session_set_twist_stamped_callback(&g_session, on_twist_stamped, sub);
+    return RCL_RET_OK;
+}
+rcl_ret_t rclc_subscription_init_default(rcl_subscription_t *s, const rcl_node_t *, const rosidl_message_type_support_t *ts, const char *t)
+{ return init_sub(s, ts, t, true); }
+rcl_ret_t rclc_subscription_init(rcl_subscription_t *s, const rcl_node_t *, const rosidl_message_type_support_t *ts, const char *t, void *)
+{ return init_sub(s, ts, t, false); }
+
+rcl_ret_t rclc_timer_init_default2(rcl_timer_t *timer, rclc_support_t *, int64_t period_ns,
+                                   rcl_timer_callback_t cb, bool)
+{
+    timer->callback = cb; timer->period_ns = period_ns; timer->last_call_ns = 0; timer->valid = true;
+    return RCL_RET_OK;
+}
+
+rclc_executor_t rclc_executor_get_zero_initialized_executor(void)
+{ rclc_executor_t e; std::memset(&e, 0, sizeof(e)); return e; }
+rcl_ret_t rclc_executor_init(rclc_executor_t *e, rcl_context_t *ctx, size_t, rcl_allocator_t *)
+{ e->context = ctx; e->n_subs = 0; e->timer = nullptr; return RCL_RET_OK; }
+rcl_ret_t rclc_executor_add_subscription(rclc_executor_t *e, rcl_subscription_t *sub, void *msg,
+                                         void (*cb)(const void *), int)
+{
+    if (e->n_subs < 8) { e->subs[e->n_subs++] = sub; }
+    sub->msg_out = msg; sub->callback = cb;
+    return RCL_RET_OK;
+}
+rcl_ret_t rclc_executor_add_timer(rclc_executor_t *e, rcl_timer_t *t) { e->timer = t; return RCL_RET_OK; }
+
+static void drain_subs(rclc_executor_t *e)
+{
+    for (int i = 0; i < e->n_subs; i++) {
+        if (e->subs[i]->pending && e->subs[i]->callback) {
+            e->subs[i]->callback(e->subs[i]->msg_out);
+            e->subs[i]->pending = false;
+        }
+    }
+}
+static void maybe_timer(rclc_executor_t *e)
+{
+    if (!e->timer || !e->timer->valid) return;
+    int64_t now = uxr_nanos();
+    if (now - e->timer->last_call_ns >= e->timer->period_ns) {
+        int64_t last = e->timer->last_call_ns;
+        e->timer->last_call_ns = now;
+        e->timer->callback(e->timer, last);
+    }
+}
+rcl_ret_t rclc_executor_spin_some(rclc_executor_t *e, int64_t timeout_ns)
+{
+    if (g_session_ready) lino_xrce_session_spin(&g_session, (int)(timeout_ns / 1000000));
+    drain_subs(e);
+    maybe_timer(e);
+    return RCL_RET_OK;
+}
+rcl_ret_t rclc_executor_spin_all(rclc_executor_t *e, int64_t timeout_ns)
+{
+    if (g_session_ready) lino_xrce_session_spin(&g_session, (int)(timeout_ns / 1000000));
+    drain_subs(e);
+    maybe_timer(e);
+    return RCL_RET_OK;
+}
+rcl_ret_t rclc_executor_fini(rclc_executor_t *) { return RCL_RET_OK; }
+
+rmw_ret_t rmw_uros_ping_agent(int timeout_ms, int attempts)
+{
+    if (!g_session_ready) {
+        lino_xrce_session_init(&g_session, g_agent_ip, g_agent_port, (uint16_t)g_domain_id, 0x4C494E4F);
+    }
+    return lino_xrce_session_ping(&g_session, timeout_ms, (uint8_t)attempts) ? RMW_RET_OK : RMW_RET_ERROR;
+}
+rmw_ret_t rmw_uros_sync_session(int timeout_ms)
+{
+    if (!g_session_ready || !lino_xrce_session_sync(&g_session, timeout_ms)) return RMW_RET_ERROR;
+    g_time_synced = true;
+    return RMW_RET_OK;
+}
+bool rmw_uros_epoch_synchronized(void) { return g_time_synced; }
+int64_t rmw_uros_epoch_nanos(void) { return g_session_ready ? lino_xrce_session_epoch_nanos(&g_session) : 0; }
+void rmw_uros_set_context_entity_destroy_session_timeout(rmw_context_t *, int) {}
+void rmw_uros_set_custom_transport(bool, void *, void *, void *, void *, void *) {}
+
+lino_string_t micro_ros_string_utilities_set(lino_string_t str, const char *s)
+{
+    size_t len = s ? std::strlen(s) : 0;
+    if (str.data && str.capacity > len) {
+        std::memcpy(str.data, s, len); str.data[len] = 0; str.size = len;
+    } else {
+        char *nd = (char *)std::realloc(str.data, len + 1);
+        if (!nd) return str;
+        std::memcpy(nd, s, len); nd[len] = 0;
+        str.data = nd; str.size = len; str.capacity = len + 1;
+    }
+    return str;
+}
+} // extern "C"
+
+// C++ linkage: main.cpp declares these without extern "C".
+bool initUrosTransport(void)
+{
+    // Native host: UDP only, address from the env partition (same keys as
+    // uros_transport.cpp). The session itself is created in
+    // rclc_support_init_with_options; this only records the address.
+    const char *ip = envGet("agent_ip", "127.0.0.1");
+    if (ip && ip[0]) std::snprintf(g_agent_ip, sizeof(g_agent_ip), "%s", ip);
+    g_agent_port = (uint16_t)envU16("agent_port", 8888);
+    return true;
+}
+bool urosTransportIsUdp(void) { return true; }
+
+
+
+// __init/__fini for every message type (zero-init; fini frees owned strings/arrays).
+#define MSG_INIT_FINI(Type) \
+    extern "C" bool Type##__init(Type *m) { std::memset(m, 0, sizeof(*m)); return true; } \
+    extern "C" bool Type##__fini(Type *m) { std::memset(m, 0, sizeof(*m)); return true; }
+MSG_INIT_FINI(nav_msgs__msg__Odometry)
+MSG_INIT_FINI(sensor_msgs__msg__Imu)
+MSG_INIT_FINI(sensor_msgs__msg__MagneticField)
+MSG_INIT_FINI(sensor_msgs__msg__BatteryState)
+MSG_INIT_FINI(sensor_msgs__msg__Range)
+MSG_INIT_FINI(sensor_msgs__msg__FluidPressure)
+MSG_INIT_FINI(sensor_msgs__msg__Temperature)
+MSG_INIT_FINI(sensor_msgs__msg__RelativeHumidity)
+MSG_INIT_FINI(std_msgs__msg__Bool)
+MSG_INIT_FINI(std_msgs__msg__UInt8MultiArray)
+MSG_INIT_FINI(std_msgs__msg__UInt32MultiArray)
+MSG_INIT_FINI(geometry_msgs__msg__Twist)
+MSG_INIT_FINI(geometry_msgs__msg__TwistStamped)
+MSG_INIT_FINI(geometry_msgs__msg__Vector3)
+MSG_INIT_FINI(builtin_interfaces__msg__Time)

@@ -1,0 +1,255 @@
+// lino_xrce_session.c -- see lino_xrce_session.h.
+#include "lino_xrce_session.h"
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <unistd.h>
+#include <errno.h>
+#include <time.h>
+#define LINO_XRCE_DEBUG 0
+#if LINO_XRCE_DEBUG
+#include <stdio.h>
+#define LDBG(...) fprintf(stderr, "[lino_xrce] " __VA_ARGS__)
+#else
+#define LDBG(...)
+#endif
+
+static int64_t now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* ---- POSIX UDP custom transport (host / Sim MCU) ---- */
+static bool transport_open(uxrCustomTransport *t)
+{
+    lino_xrce_session_t *s = (lino_xrce_session_t *)t->args;
+    if (s->sock >= 0) return true;
+    s->sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s->sock < 0) return false;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(0);
+    if (bind(s->sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(s->sock); s->sock = -1; return false;
+    }
+    return true;
+}
+static bool transport_close(uxrCustomTransport *t)
+{
+    lino_xrce_session_t *s = (lino_xrce_session_t *)t->args;
+    if (s->sock >= 0) { close(s->sock); s->sock = -1; }
+    return true;
+}
+static size_t transport_write(uxrCustomTransport *t, const uint8_t *buf, size_t len, uint8_t *err)
+{
+    lino_xrce_session_t *s = (lino_xrce_session_t *)t->args;
+    (void)err;
+    if (s->sock < 0 && !transport_open(t)) return 0;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(s->agent_port);
+    if (inet_pton(AF_INET, s->agent_ip, &addr.sin_addr) != 1) return 0;
+    ssize_t n = sendto(s->sock, buf, len, 0, (struct sockaddr *)&addr, sizeof(addr));
+    return (n < 0) ? 0 : (size_t)n;
+}
+static size_t transport_read(uxrCustomTransport *t, uint8_t *buf, size_t len, int timeout, uint8_t *err)
+{
+    lino_xrce_session_t *s = (lino_xrce_session_t *)t->args;
+    (void)err;
+    if (s->sock < 0 && !transport_open(t)) return 0;
+    struct timeval tv;
+    tv.tv_sec = timeout / 1000;
+    tv.tv_usec = (timeout % 1000) * 1000;
+    if (setsockopt(s->sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0) return 0;
+    ssize_t n = recv(s->sock, buf, len, 0);
+    return (n < 0) ? 0 : (size_t)n;
+}
+
+static void on_topic(uxrSession *session, uxrObjectId object_id,
+                     uint16_t request_id, uxrStreamId stream_id,
+                     ucdrBuffer *ub, uint16_t length, void *args)
+{
+    (void)session; (void)object_id; (void)stream_id; (void)length;
+    lino_xrce_session_t *s = (lino_xrce_session_t *)args;
+    if (s->have_twist_stamped_request && request_id == s->twist_stamped_request_id) {
+        s->twist_stamped_in.header.frame_id.data = (uint8_t *)s->twist_stamped_frame;
+        s->twist_stamped_in.header.frame_id.capacity = sizeof(s->twist_stamped_frame);
+        if (lino_xrce_deserialize_TwistStamped(ub, &s->twist_stamped_in) && s->on_twist_stamped)
+            s->on_twist_stamped(s->on_twist_stamped_user, &s->twist_stamped_in);
+    } else if (s->have_twist_request && request_id == s->twist_request_id) {
+        if (lino_xrce_deserialize_Twist(ub, &s->twist_in) && s->on_twist)
+            s->on_twist(s->on_twist_user, &s->twist_in);
+    }
+}
+
+void lino_xrce_session_init(lino_xrce_session_t *s, const char *agent_ip,
+                            uint16_t agent_port, uint16_t domain_id, uint32_t key)
+{
+    memset(s, 0, sizeof(*s));
+    snprintf(s->agent_ip, sizeof(s->agent_ip), "%s", agent_ip ? agent_ip : "127.0.0.1");
+    s->agent_port = agent_port ? agent_port : 8888;
+    s->domain_id = domain_id;
+    s->key = key;
+    s->sock = -1;
+    s->next_id = 1;
+    s->participant = uxr_object_id(0x01, UXR_PARTICIPANT_ID);
+    uxr_set_custom_transport_callbacks(&s->transport, false,
+        transport_open, transport_close, transport_write, transport_read);
+    uxr_init_session(&s->session, &s->transport.comm, s->key);
+    uxr_set_topic_callback(&s->session, on_topic, s);
+}
+
+bool lino_xrce_session_ping(lino_xrce_session_t *s, int timeout_ms, uint8_t attempts)
+{
+    if (!uxr_init_custom_transport(&s->transport, s)) return false;
+    bool ok = uxr_ping_agent_attempts(&s->transport.comm, timeout_ms, attempts);
+    return ok;
+}
+
+static bool wait_status(lino_xrce_session_t *s, const uint16_t *reqs, size_t n, int timeout_ms)
+{
+    uint8_t status[LINO_XRCE_MAX_ENTITIES];
+    if (n > LINO_XRCE_MAX_ENTITIES) return false;
+    bool ok = uxr_run_session_until_all_status(&s->session, timeout_ms, reqs, status, n);
+    LDBG("wait_status ok=%d reqs:", ok);
+    for (size_t i = 0; i < n; i++) LDBG(" %u->%u", reqs[i], status[i]);
+    LDBG("\n");
+    if (!ok) return false;
+    for (size_t i = 0; i < n; i++)
+        if (status[i] != UXR_STATUS_OK && status[i] != UXR_STATUS_OK_MATCHED) return false;
+    return true;
+}
+
+bool lino_xrce_session_connect(lino_xrce_session_t *s)
+{
+    if (!uxr_init_custom_transport(&s->transport, s)) return false;
+    if (!uxr_ping_agent_attempts(&s->transport.comm, 100, 3)) return false;
+    if (!uxr_create_session(&s->session)) return false;
+    s->out_be = uxr_create_output_best_effort_stream(&s->session, s->out_be_buf, sizeof(s->out_be_buf));
+    s->out_rel = uxr_create_output_reliable_stream(&s->session, s->out_rel_buf, sizeof(s->out_rel_buf), 4);
+    s->in_be = uxr_create_input_best_effort_stream(&s->session);
+    s->in_rel = uxr_create_input_reliable_stream(&s->session, s->in_rel_buf, sizeof(s->in_rel_buf), 4);
+    if (s->out_be.raw == 0 || s->out_rel.raw == 0 || s->in_be.raw == 0 || s->in_rel.raw == 0) return false;
+    /* Empty XML: the agent uses its default participant QoS (domain_id is
+     * passed separately). A <name> element is not a FastDDS participant
+     * profile and is rejected by the agent's XML parser. */
+    uint16_t req = uxr_buffer_create_participant_bin(&s->session, s->out_rel,
+        s->participant, s->domain_id, "linorobot_base_node", UXR_REPLACE);
+    if (!wait_status(s, &req, 1, 2000)) { LDBG("participant create failed\n"); return false; }
+    s->connected = true;
+    return true;
+}
+
+static uxrQoS_t make_qos(bool reliable, uint32_t depth)
+{
+    uxrQoS_t q;
+    q.durability = UXR_DURABILITY_VOLATILE;
+    q.reliability = reliable ? UXR_RELIABILITY_RELIABLE : UXR_RELIABILITY_BEST_EFFORT;
+    q.history = UXR_HISTORY_KEEP_LAST;
+    q.depth = (uint16_t)depth;
+    return q;
+}
+
+bool lino_xrce_session_create_publisher(lino_xrce_session_t *s, const char *topic,
+                                        const char *dds_type, bool reliable,
+                                        uint32_t depth, uxrObjectId *datawriter_out)
+{
+    uint16_t id = s->next_id++;
+    uxrObjectId topic_id = uxr_object_id(id, UXR_TOPIC_ID);
+    uxrObjectId pub_id = uxr_object_id(id, UXR_PUBLISHER_ID);
+    uxrObjectId dw_id = uxr_object_id(id, UXR_DATAWRITER_ID);
+    char dds_topic[128];
+    snprintf(dds_topic, sizeof(dds_topic), "rt/%s", topic);
+    uint16_t reqs[4];
+    reqs[0] = uxr_buffer_create_topic_bin(&s->session, s->out_rel, topic_id, s->participant, dds_topic, dds_type, UXR_REPLACE);
+    reqs[1] = uxr_buffer_create_publisher_bin(&s->session, s->out_rel, pub_id, s->participant, UXR_REPLACE);
+    reqs[2] = uxr_buffer_create_datawriter_bin(&s->session, s->out_rel, dw_id, pub_id, topic_id, make_qos(reliable, depth), UXR_REPLACE);
+    if (!wait_status(s, reqs, 3, 2000)) { LDBG("publisher %s create failed\n", topic); return false; }
+    if (datawriter_out) *datawriter_out = dw_id;
+    return true;
+}
+
+bool lino_xrce_session_create_subscriber(lino_xrce_session_t *s, const char *topic,
+                                         const char *dds_type, bool reliable,
+                                         uint32_t depth, uxrObjectId *datareader_out,
+                                         uint16_t *request_id_out)
+{
+    uint16_t id = s->next_id++;
+    uxrObjectId topic_id = uxr_object_id(id, UXR_TOPIC_ID);
+    uxrObjectId sub_id = uxr_object_id(id, UXR_SUBSCRIBER_ID);
+    uxrObjectId dr_id = uxr_object_id(id, UXR_DATAREADER_ID);
+    char dds_topic[128];
+    snprintf(dds_topic, sizeof(dds_topic), "rt/%s", topic);
+    uint16_t reqs[3];
+    reqs[0] = uxr_buffer_create_topic_bin(&s->session, s->out_rel, topic_id, s->participant, dds_topic, dds_type, UXR_REPLACE);
+    reqs[1] = uxr_buffer_create_subscriber_bin(&s->session, s->out_rel, sub_id, s->participant, UXR_REPLACE);
+    reqs[2] = uxr_buffer_create_datareader_bin(&s->session, s->out_rel, dr_id, sub_id, topic_id, make_qos(reliable, depth), UXR_REPLACE);
+    if (!wait_status(s, reqs, 3, 2000)) { LDBG("subscriber %s create failed\n", topic); return false; }
+    uxrStreamId in_stream = reliable ? s->in_rel : s->in_be;
+    uint16_t req = uxr_buffer_request_data(&s->session, s->out_rel, dr_id, in_stream, NULL);
+    /* READ_DATA is not status-tracked (examples flash and run); the
+     * request_id is the key on_topic dispatches on. */
+    uxr_flash_output_streams(&s->session);
+    if (datareader_out) *datareader_out = dr_id;
+    if (request_id_out) *request_id_out = req;
+    if (strcmp(dds_type, LINO_DDS_TWIST) == 0) { s->twist_request_id = req; s->have_twist_request = true; }
+    if (strcmp(dds_type, LINO_DDS_TWIST_STAMPED) == 0) { s->twist_stamped_request_id = req; s->have_twist_stamped_request = true; }
+    return true;
+}
+
+bool lino_xrce_session_write(lino_xrce_session_t *s, uxrObjectId datawriter,
+                             ucdrBuffer *ub, uint32_t len, bool reliable)
+{
+    uxrStreamId stream = reliable ? s->out_rel : s->out_be;
+    uxr_prepare_output_stream(&s->session, stream, datawriter, ub, len);
+    uxr_flash_output_streams(&s->session);
+    return true;
+}
+
+bool lino_xrce_session_publish(lino_xrce_session_t *s, uxrObjectId datawriter,
+                               bool reliable, bool (*serialize)(ucdrBuffer *, const void *),
+                               const void *msg)
+{
+    /* uxr_prepare_output_stream re-initializes the buffer over the stream
+     * buffer, so serialize into it AFTER preparing (measure first). */
+    static uint8_t scratch[8192];
+    ucdrBuffer measure;
+    ucdr_init_buffer(&measure, scratch, sizeof(scratch));
+    if (!serialize(&measure, msg) || ucdr_buffer_has_error(&measure)) return false;
+    uint32_t len = (uint32_t)ucdr_buffer_length(&measure);
+    uxrStreamId stream = reliable ? s->out_rel : s->out_be;
+    ucdrBuffer ub;
+    uxr_prepare_output_stream(&s->session, stream, datawriter, &ub, len);
+    if (ucdr_buffer_has_error(&ub)) return false;
+    if (!serialize(&ub, msg) || ucdr_buffer_has_error(&ub)) return false;
+    uxr_flash_output_streams(&s->session);
+    return true;
+}
+
+bool lino_xrce_session_spin(lino_xrce_session_t *s, int timeout_ms)
+{ return uxr_run_session_timeout(&s->session, timeout_ms); }
+bool lino_xrce_session_sync(lino_xrce_session_t *s, int timeout_ms)
+{ return uxr_sync_session(&s->session, timeout_ms); }
+int64_t lino_xrce_session_epoch_nanos(lino_xrce_session_t *s)
+{ return uxr_epoch_nanos(&s->session); }
+bool lino_xrce_session_close(lino_xrce_session_t *s)
+{
+    bool ok = uxr_delete_session(&s->session);
+    uxr_close_custom_transport(&s->transport);
+    s->connected = false;
+    return ok;
+}
+void lino_xrce_session_set_twist_callback(lino_xrce_session_t *s,
+    void (*cb)(void *user, const geometry_msgs__msg__Twist *msg), void *user)
+{ s->on_twist = cb; s->on_twist_user = user; }
+void lino_xrce_session_set_twist_stamped_callback(lino_xrce_session_t *s,
+    void (*cb)(void *user, const geometry_msgs__msg__TwistStamped *msg), void *user)
+{ s->on_twist_stamped = cb; s->on_twist_stamped_user = user; }

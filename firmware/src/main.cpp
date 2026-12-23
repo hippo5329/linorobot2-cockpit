@@ -61,7 +61,14 @@
 #include "ahrs.h"
 #include "mag.h"
 #include "sensor_factory.h"
+#ifdef LINO_XRCE_NATIVE
+// Native build: the transport is lino_xrce's POSIX UDP custom transport
+// (lino_xrce_compat.cpp); uros_transport.cpp is not compiled.
+bool initUrosTransport(void);
+bool urosTransportIsUdp(void);
+#else
 #include "uros_transport.h"
+#endif
 #include "board_init.h"
 #include "tools/tools.h"
 #include "hw_factory.h"
