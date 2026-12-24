@@ -2,8 +2,8 @@
 """
 build_prebuilt.py — produce the ready-to-flash images in firmware/prebuilt/.
 
-Simulation-mode images, one per MCU per ROS 2 distribution, so a user can bring a
-board up without installing a toolchain at all:
+Simulation-mode images, one native (distro-independent) image per MCU, so a
+user can bring a board up without installing a toolchain at all:
 
     pico     RP2040, micro-ROS over USB serial, NO radio (enumerates as Pico)
     picow    RP2040 + CYW43, micro-ROS over USB serial; Wi-Fi for syslog/OTA

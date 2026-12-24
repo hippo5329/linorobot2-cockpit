@@ -14,12 +14,11 @@ concurrency:
 env:
   # PEP 668 marks the distro interpreter externally managed, and the jobs here
   # no longer run actions/setup-python (it downloaded the interpreter on every
-  # job). Our own pip calls pass --break-system-packages, but
-  # micro_ros_platformio shells out to `/usr/bin/python3 -m pip install
-  # catkin-pkg` from inside the PlatformIO build, where no flag of ours
-  # reaches it -- that is what failed the pico2w firmware job. pip reads this
-  # env var for the same effect. Safe: every one of these runs is a
-  # throwaway container.
+  # job). Our own pip calls pass --break-system-packages, but a nested pip
+  # call -- e.g. from inside a PlatformIO build -- cannot be given that flag,
+  # so pip reads this env var for the same effect. The firmware itself is
+  # native lino_xrce. Safe:
+  # every one of these runs is a throwaway container.
   PIP_BREAK_SYSTEM_PACKAGES: "1"
 
 jobs:
@@ -212,8 +211,9 @@ jobs:
           driver-opts: network=host
           buildkitd-config-inline: ${{ steps.buildkitd.outputs.config }}
       # Build and load into the local daemon so the next step boots the real
-      # robot image with the compiled Sim MCU firmware (micro_ros_agent +
-      # sim_mcu_firmware + ldlidar_ros2_node + EKF + SLAM + Nav2).
+      # robot image with the compiled Sim MCU firmware (MicroXRCEAgent, launched
+      # as micro_xrce_agent + sim_mcu_firmware, the native sim_base_node binary
+      # + ldlidar_ros2_node + EKF + SLAM + Nav2).
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -340,24 +340,19 @@ jobs:
       # A hosted runner never sees this -- it gets one job's worth of bandwidth.
       max-parallel: 4
       matrix:
-        # esp32_lyrical is back: it links at 116308 of the classic ESP32's
-        # 124580-byte dram0_0_seg (93.4%) rather than overflowing it by 14504.
-        # This env is the tightest in the matrix by a wide margin, so it is
-        # also the one that will go red first if anyone adds a publisher or a
-        # global -- which is the point of having it here. See the release
-        # workflow's matrix for what closed the gap.
-        # The RP2 family is four envs, and all four ship (Phase 5: once each). A
-        # plain Pico / Pico 2 is built from [env:pico] / [env:pico2], which
-        # do NOT define -D HAS_WIFI: no Wi-Fi, syslog or OTA code is compiled
-        # and the board enumerates as its own silicon (Pico / Pico 2, never
-        # Pico W / Pico 2 W). The W boards ([env:picow] / [env:pico2w]) carry
-        # the CYW43 and build with -D HAS_WIFI. Every one of them is built
+        # Phase 5: one native, distro-independent build per board, using the
+        # lino_xrce firmware (FW_ROS_DISTRO=native, /cmd_vel type chosen at
+        # run time from the env partition). There is no per-distro firmware
+        # multiplication: the ROS distro matrix (jazzy/lyrical/rolling)
+        # lives in the image / ros2 jobs below, not in firmware envs.
+        # The RP2 family is four envs, and all four ship. A plain Pico /
+        # Pico 2 is built from [env:pico] / [env:pico2], which do NOT define
+        # -D HAS_WIFI: no Wi-Fi, syslog or OTA code is compiled and the board
+        # enumerates as its own silicon (Pico / Pico 2, never Pico W /
+        # Pico 2 W). The W boards ([env:picow] / [env:pico2w]) carry the
+        # CYW43 and build with -D HAS_WIFI. Every one of them is built
         # once, so a link error in any of them goes red here rather than
         # during a release.
-        # Phase 5: one build per board (native, distro-independent).
-        # The *_lyrical / *_rolling aliases in platformio.ini build the
-        # identical binary and are not built separately here; the ROS
-        # distro matrix lives in the ros2 / image jobs below.
         env: [esp32, esp32s3, pico, pico2, picow, pico2w]
         design: [default]
         # The SparkFun XRP Controller runs the Pico 2 W image; its own reference
@@ -387,16 +382,15 @@ jobs:
             ~/.platformio/packages
           key: pio-${{ matrix.env }}-${{ hashFiles('firmware/common/platformio_base.ini', 'firmware/platformio.ini') }}
           restore-keys: pio-${{ matrix.env }}-
-      # micro_ros_platformio builds the micro-ROS library with colcon, which
-      # needs cmake. GitHub's ubuntu-24.04 image ships it; a bare container
-      # image need not, and `pio run` then dies four minutes in with
-      # "RuntimeError: Could not find 'cmake' executable" -- inside the
-      # PlatformIO build, where it reads as a firmware fault rather than a
-      # missing tool. Installed only when absent, so this is a no-op on
-      # GitHub. git is told to give up on a stalled clone rather than hang:
-      # the arduino-pico framework pulls some forty submodules, and a dead
-      # connection with no timeout held whole jobs at 0% CPU until the
-      # runner's ceiling.
+      # The native lino_xrce / PlatformIO toolchains need cmake. GitHub's
+      # ubuntu-24.04 image ships it; a bare container image need not, and
+      # `pio run` then dies with "RuntimeError: Could not find 'cmake'
+      # executable" -- inside the PlatformIO build, where it reads as a
+      # firmware fault rather than a missing tool. Installed only when
+      # absent, so this is a no-op on GitHub. git is told to give up on a
+      # stalled clone rather than hang: the arduino-pico framework pulls
+      # some forty submodules, and a dead connection with no timeout held
+      # whole jobs at 0% CPU until the runner's ceiling.
       - name: Tools the hosted image has and a container image may not
         run: |
           if ! command -v cmake >/dev/null 2>&1; then
@@ -482,11 +476,11 @@ jobs:
             # differed only in keys the env partition decides at boot --
             # transport, lidar_comm, wifi, the simulated flags.
             esp32*)  cfg=config/reference/gendrv_config.yaml ;;
-            # Every RP2 env -- pico, picow, pico2, pico2w and their _lyrical
-            # twins -- builds from the one mecanum reference. The header is
-            # identical across the family; the env name picks the board. The
-            # W-specific facts (LED on the CYW43, GP23/24/25/29 owned by the
-            # radio) live in scripts/pin_catalog.py, keyed on the mcu name.
+            # Every RP2 env -- pico, picow, pico2, pico2w -- builds from the
+            # one mecanum reference. The header is identical across the
+            # family; the env name picks the board. The W-specific facts
+            # (LED on the CYW43, GP23/24/25/29 owned by the radio) live in
+            # scripts/pin_catalog.py, keyed on the mcu name.
             pico*)   cfg=config/reference/pico2_mecanum_config.yaml ;;
           esac
           # The XRP design job: the Pico 2 W image, from the XRP's reference.

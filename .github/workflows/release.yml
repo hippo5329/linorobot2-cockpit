@@ -1,5 +1,6 @@
-# Release: prebuilt firmware for every board x distro as release assets, and
-# the robot runtime + PlatformIO build images in a registry.
+# Release: prebuilt firmware for every board (native, distro-independent, one
+# archive per board plus the UNO Q) as release assets, and the robot runtime
+# + PlatformIO build images in a registry.
 #
 # The same file runs on github.com and on a self-hosted forge with its own
 # runners (an arm64 one labelled ubuntu-24.04-arm included). On github.com the
@@ -26,10 +27,10 @@ on:
   workflow_dispatch:
 
 env:
-  # As in ci.yml: micro_ros_platformio runs `python3 -m pip install catkin-pkg` inside
-  # the PlatformIO build, where no --break-system-packages of ours reaches it, and a
-  # runner image without setup-python refuses it (PEP 668). Every job is a throwaway
-  # container.
+  # As in ci.yml: a nested pip call inside a PlatformIO build cannot be given
+  # --break-system-packages, and a runner image without setup-python refuses
+  # it (PEP 668). The firmware itself is native lino_xrce.
+  # Every job is a throwaway container.
   PIP_BREAK_SYSTEM_PACKAGES: "1"
 
 permissions:
@@ -47,35 +48,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # esp32-lyrical is back. It was withdrawn while lyrical's micro-ROS
-        # did not fit the classic ESP32's DRAM -- `.dram0.bss will not fit in
-        # region dram0_0_seg`, over by 14504 bytes, and by exactly 14504 at
-        # transport MTU 1024, 768 and 512 alike, so the MTU was never the
-        # lever. What closed it was sizing the entity pools to what the
-        # firmware actually creates (firmware/esp32.meta), deleting dead tool
-        # globals, and mapping the env partition instead of copying it into
-        # .bss. This config now links at 116308 of the 124580-byte segment --
-        # 93.4%, 8272 spare -- and has been run on a GenDrv against a lyrical
-        # agent at 50 Hz. tests/test_microros_pools.py guards the pools; the
-        # margin is thin enough that a new publisher needs a re-measure.
+        # Phase 5: one distro-independent (native) profile per board, built
+        # with the native lino_xrce firmware (FW_ROS_DISTRO=native, /cmd_vel
+        # type chosen at run time from the env partition). The 3x distro
+        # multiplication is gone; the ROS distro matrix lives only in the
+        # `images` job below (jazzy/lyrical/rolling x amd64/arm64).
         #
-        # The RP2 family is four profiles, not two: pico/pico2 are
-        # the plain boards (no CYW43, built without -D HAS_WIFI, no Wi-Fi /
+        # The RP2 family is four profiles, not two: pico/pico2 are the
+        # plain boards (no CYW43, built without -D HAS_WIFI, no Wi-Fi /
         # syslog / OTA code) and picow/pico2w are the W boards. No XRP
         # profile: the SparkFun XRP Controller runs pico2w with an
         # XRP env block (its radio and I2C pins), like any other board.
-        # Phase 5: one distro-independent (native) profile per board.
-        # The 3x distro multiplication is gone; the ROS distro matrix
-        # lives only in the `images` job below (jazzy/lyrical/rolling x
-        # amd64/arm64).
+        # Together with the UNO Q Zephyr profile (firmware-unoq below) this
+        # is 7 firmware archives in total.
         profile: [pico, picow, pico2, pico2w, esp32, esp32s3]
     steps:
       - uses: actions/checkout@v4
       # No actions/setup-python. Ubuntu 24.04 already ships the 3.12 we pin, on
       # GitHub's runner and in the act image alike, and on a self-hosted runner
       # with no tool cache setup-python DOWNLOADS the interpreter from GitHub --
-      # measured at 11m30s, per job, on every job. The firmware matrix is eight
-      # jobs. --break-system-packages is what PEP 668 needs to pip into the
+      # measured at 11m30s, per job, on every job. The release builds 6
+      # PlatformIO profiles plus the UNO Q profile (7 archives in total).
+      # --break-system-packages is what PEP 668 needs to pip into the
       # system interpreter, which is fine in a throwaway CI container.
       - uses: actions/cache@v4
         with:
@@ -230,11 +224,11 @@ jobs:
       # previous cut published under a name this cut does not produce would sit
       # in the release forever, indistinguishable from a current artifact.
       #
-      # That is not a tidiness concern. The cut that renamed the profiles from
-      # `pico2` to `pico2-jazzy` would otherwise have left the OLD
-      # linorobot2-firmware-pico2-lyrical.tar.gz in place: the image built
-      # without --distro, which enumerates and never moves. The fix for a defect
-      # would have shipped alongside the defect.
+      # That is not a tidiness concern. A cut that renamed a profile
+      # would otherwise have left the old archive name in place -- the
+      # publisher enumerates what this cut produces and never moves a
+      # name it does not produce. A stale, pre-fix archive would then
+      # ship alongside the corrected one.
       - name: Drop firmware archives left by a previous cut of this tag
         if: github.server_url == 'https://github.com'
         env:
@@ -299,8 +293,9 @@ jobs:
     # One build per architecture, each on a NATIVE runner, pushed by digest; the
     # images-manifest job below publishes the tags as one multi-arch list. arm64
     # is for the October robots (Raspberry Pi 5, Jetson Orin Nano). Native, not
-    # QEMU: this Dockerfile compiles picotool, micro_ros_agent and the cockpit
-    # workspace (and Nav2 when the archive lags), hours under emulation.
+    # QEMU: this Dockerfile compiles picotool, MicroXRCEAgent and the native
+    # sim_base_node host firmware, plus the cockpit workspace (and Nav2 when
+    # the archive lags), hours under emulation.
     # The pio image stays amd64: firmware is built on a host, never on a robot.
     name: Docker image ${{ matrix.name }} (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}

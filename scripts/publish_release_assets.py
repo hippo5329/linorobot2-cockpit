@@ -61,7 +61,7 @@ def main():
     st, rel = call("GET", f"{api}/tags/{tag}", token)
     if st == 404:
         st, rel = call("POST", api, token, {"tag_name": tag, "name": tag, "prerelease": pre,
-                                            "body": f"Firmware for every board and distro at {tag}."})
+                                            "body": f"Native (distro-independent) firmware for every board at {tag}."})
         if st not in (200, 201):
             sys.exit(f"could not create the release for {tag}: {st} {rel}")
         print(f"created release {tag} (prerelease={pre})")
