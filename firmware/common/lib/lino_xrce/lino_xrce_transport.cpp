@@ -68,7 +68,9 @@ size_t lino_xrce_arduino_transport_write(uxrCustomTransport *transport,
             sent = ctx->udp->write(buf, len);
             sent = ctx->udp->endPacket() ? sent : 0;
         }
-        ctx->udp->flush();
+        /* Do NOT flush the UDP socket here: on ESP32 Arduino
+         * NetworkUDP flush calls clear(), discarding the rx_buffer
+         * (incoming XRCE replies) on every TX packet. */
         return sent;
     }
 #endif

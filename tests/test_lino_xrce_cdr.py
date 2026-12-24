@@ -225,6 +225,17 @@ def c_msgs(tmp_path_factory):
     return msgs
 
 
+def test_cmdvel_continuous_delivery_regression():
+    """Regression: /cmd_vel must be requested with unlimited samples and
+    the UDP TX path must not flush() (which clears the ESP32 rx_buffer)."""
+    session = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_session.c").read_text()
+    transport = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_transport.cpp").read_text()
+    assert "UXR_MAX_SAMPLES_UNLIMITED" in session
+    assert "delivery_control.max_samples = UXR_MAX_SAMPLES_UNLIMITED" in session
+    assert "uxr_buffer_request_data(&s->session, s->out_rel, dr_id, in_stream, &delivery_control)" in session
+    assert "udp->flush()" not in transport
+
+
 @pytest.mark.parametrize("distro", DISTROS)
 def test_cdr_parity(c_msgs, distro):
     if os.environ.get("XRCE_NATIVE_NO_DOCKER"):

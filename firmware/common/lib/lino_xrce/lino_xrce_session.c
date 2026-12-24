@@ -252,7 +252,12 @@ bool lino_xrce_session_create_subscriber(lino_xrce_session_t *s, const char *top
     reqs[2] = uxr_buffer_create_datareader_bin(&s->session, s->out_rel, dr_id, sub_id, topic_id, make_qos(reliable, depth), UXR_REPLACE);
     if (!wait_status(s, reqs, 3, 2000)) { LDBG("subscriber %s create failed\n", topic); return false; }
     uxrStreamId in_stream = reliable ? s->in_rel : s->in_be;
-    uint16_t req = uxr_buffer_request_data(&s->session, s->out_rel, dr_id, in_stream, NULL);
+    /* NULL delivery control defaults to max_samples=1 at the agent, so
+     * /cmd_vel would be delivered once then stop forever. Request
+     * unlimited samples for continuous delivery. */
+    uxrDeliveryControl delivery_control = {0};
+    delivery_control.max_samples = UXR_MAX_SAMPLES_UNLIMITED;
+    uint16_t req = uxr_buffer_request_data(&s->session, s->out_rel, dr_id, in_stream, &delivery_control);
     /* READ_DATA is not status-tracked (examples flash and run); the
      * request_id is the key on_topic dispatches on. */
     uxr_flash_output_streams(&s->session);
