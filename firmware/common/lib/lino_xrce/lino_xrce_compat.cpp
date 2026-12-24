@@ -326,8 +326,10 @@ static int spin_wait_ms(rclc_executor_t *e, int64_t timeout_ns)
     if (deadline <= now) return 0;
     int64_t wait_ns = deadline - now;
     if (wait_ns > timeout_ns) wait_ns = timeout_ns;
-    int ms = (int)(wait_ns / 1000000);
-    return ms > 0 ? ms : 1;
+    /* < 1 ms until the deadline: return 0, not 1. Forcing 1 ms made
+     * every high-rate tick (e.g. a 200+ Hz simple-message timer)
+     * stall for an extra millisecond. */
+    return (int)(wait_ns / 1000000);
 }
 rcl_ret_t rclc_executor_spin_some(rclc_executor_t *e, int64_t timeout_ns)
 {

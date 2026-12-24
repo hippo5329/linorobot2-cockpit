@@ -187,7 +187,7 @@ extern void rcSoftFail(int line, int code);
 #define EXECUTE_EVERY_N_MS(MS, X)  do { \
   static volatile int64_t init = -1; \
   if (init == -1) { init = uxr_millis();} \
-  if (uxr_millis() - init > MS) { X; init = uxr_millis();} \
+  if (uxr_millis() - init > (MS)) { X; init = uxr_millis();} \
 } while (0)
 
 // Same as EXECUTE_EVERY_N_MS but the FIRST fire is delayed by PHASE ms. All
@@ -199,7 +199,7 @@ extern void rcSoftFail(int line, int code);
 #define EXECUTE_EVERY_N_MS_PHASED(MS, PHASE, X)  do { \
   static volatile int64_t init = -1; \
   if (init == -1) { init = uxr_millis() - (int64_t)(MS) + (int64_t)(PHASE);} \
-  if (uxr_millis() - init > MS) { X; init = uxr_millis();} \
+  if (uxr_millis() - init > (MS)) { X; init = uxr_millis();} \
 } while (0)
 
 // Whether /imu/mag exists is decided at BOOT, not at build time. A released
