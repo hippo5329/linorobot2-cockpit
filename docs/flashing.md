@@ -84,7 +84,7 @@ Measured since, on a rig that flashes on **every** run:
   one failure as a bad cable and replug — which fixes it, and hides it.
 - It reproduces on **RP2040** as well as RP2350, which this page and the PR both treat as survivable.
 - A board whose firmware arms a watchdog is **not mute** afterwards: it reboots back into the
-  application, answers a micro-ROS agent, and still refuses the next touch. That is the shape to look
+  application, answers a Micro-XRCE-DDS agent, and still refuses the next touch. That is the shape to look
   for. "Mute at every baud" is the unwatchdogged case.
 - A minimal sketch on the stock core, **no watchdog armed** — the configuration the objection is about —
   took 40 touches without a single failure. So the bare sketch is not the reproducer; something the real
@@ -106,7 +106,7 @@ A host with PlatformIO's udev rules already lets the bootloader through.
 
 ### WebSerial Is a Monitor, Never a Flasher
 The browser's Web Serial API is reserved for the raw serial debug terminal. Only the native path can stop
-`micro_ros_agent`, confirm the tty was released, and restart it; a half-written flash bricks the board.
+`micro_xrce_agent`, confirm the tty was released, and restart it; a half-written flash bricks the board.
 
 ### `/dev/ttyACM0` is not a board — name it by udev's by-id path
 The tty number is the order the kernel enumerated in, and it moves. Two Raspberry Pi Picos on
@@ -131,12 +131,12 @@ names what the user configured instead of a guess. The port chips in the UI show
 It is not a substitute for the identity check. A by-id path is only as good as the last time
 the board was plugged in; the guard still reads the silicon before every write.
 
-### Serial Port Safety & Micro-ROS Release Protocol
+### Serial Port Safety & Micro-XRCE-DDS Release Protocol
 - Before flashing (`esptool write_flash`, `picotool load -f`) or opening any serial monitor
-  (`pio device monitor`, `minicom`), **ALWAYS stop the running `micro_ros_agent`** to release
+  (`pio device monitor`, `minicom`), **ALWAYS stop the running `micro_xrce_agent` (MicroXRCEAgent)** to release
   `/dev/ttyUSB*` / `/dev/ttyACM*`. Never probe or flash a port the agent still holds.
-- Identify holders: `lsof /dev/ttyUSB* 2>/dev/null`, or `ps aux | grep micro_ros_agent | grep -v grep`.
-- Stop it by targeted PID (`kill -SIGINT <PID>`) or `systemctl --user stop micro_ros_agent`.
+- Identify holders: `lsof /dev/ttyUSB* 2>/dev/null`, or `ps aux | grep micro_xrce_agent | grep -v grep`.
+- Stop it by targeted PID (`kill -SIGINT <PID>`) or `systemctl --user stop micro_xrce_agent`.
   **NEVER `pkill` / `killall`.**
 - Verify release (`lsof <port>` empty) before starting the upload or monitor session.
 
@@ -160,7 +160,7 @@ next probe reported a board that had "never been flashed by this host" moments a
 flashed it. One `flashed_ok()` exit point, always.
 
 ### A Wi-Fi robot leaves the cable after its first flash — then everything is over the air
-Only an ESP32 or ESP32-S3 carries micro-ROS over Wi-Fi (`transport: udp4`); the RP2 boards
+Only an ESP32 or ESP32-S3 carries Micro-XRCE-DDS over Wi-Fi (`transport: udp4`); the RP2 boards
 are serial, with the radio off. Such a robot is flashed over USB **once**, then unplugged and
 mounted, and from then on it has no tty. Tools, bringup, teleop, SLAM and Nav2 all run with
 it on Wi-Fi, and every write to it goes over the air.

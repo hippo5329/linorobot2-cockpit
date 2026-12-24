@@ -49,7 +49,7 @@ container or an earlier boot is dead, and is never signalled.
 
 **The next run stops the stack the last one kept** (`stop_previous_stack()`, before `[1/6]`). Two
 stacks on one robot was measured on the UI path on 2026-09-25: the old launch respawned its
-micro-ROS agent onto the tty the flasher had just released, so the 1200-baud pulse timed out; two
+Micro-XRCE-DDS agent onto the tty the flasher had just released, so the 1200-baud pulse timed out; two
 agents shared one serial port and `/imu/data` went silent; and the old Nav2 kept driving the new
 run's robot. The new run owns the robot, so the old one goes first. It prints what it stopped, and
 warns by name about anything that survived. The usual cause is a stack another user started: Fast
@@ -88,7 +88,7 @@ The card drew two red rows — `/odom/unfiltered` and `/imu/data`, "no messages"
 own 1-Click gate had just measured both at 50 Hz. The probe shelled out to `timeout 3 ros2 topic hz`
 per topic. That CLI first looks the publisher up in the graph to copy its QoS, and under
 `config/fastdds_service_qos.xml` (`type_propagation=registration_only`, the Fast DDS 3.x TypeLookup
-fix) that lookup does not find the micro-ROS agent's publishers: `ros2 topic list` shows them,
+fix) that lookup does not find the Micro-XRCE-DDS agent's publishers: `ros2 topic list` shows them,
 `ros2 topic hz` says "does not appear to be published yet", and the 3 s kill left nothing to parse.
 Isolated one variable at a time as the backend's own user: profile exported → "does not appear";
 profile unset → 40 Hz. The pipeline's gate never had the problem because `verify_topics.py`
@@ -644,8 +644,12 @@ raycasts it for the board.
 The host's raycaster, `scripts/sim_laser_node.py`, runs only in the special cases, and bringup
 prints which:
 
-- **no board**: `sim_base:=true` (or an image without the host firmware build), beside
-  `sim_base_node.py`, with micro-ROS, the agent and the driver all out of the loop;
+- **no board**: by default the native Sim MCU — a single distro-independent `sim_base_node`
+  binary compiled from `firmware/src/main.cpp` against `lino_xrce`, speaking UDP4 to
+  `MicroXRCEAgent` (`micro_xrce_agent`) so the real XRCE session and the LiDAR driver's UDP
+  server are exercised. `sim_base:=true` (or an image without the host firmware build) falls
+  back to `scripts/sim_base_node.py`, an rclpy stand-in with Micro-XRCE-DDS, the agent and the
+  driver all out of the loop;
 - **`host_laser:=true`** (the pipeline's `--host-laser`, Sim mode only): a board whose link cannot
   carry its simulated scan, an ESP32 or an ESP32-S3 on its UART at 921600 baud with no LIDAR_RXD
   bridge, so the test suite can still run SLAM and Nav2 on it;

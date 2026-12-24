@@ -6,7 +6,7 @@ Design notes and hard-won rules for `firmware/`.
 robot firmware.** The diagnostics are not separate builds — they are the commands of the **tool**, a
 command shell inside the same image (`i2c`, `sensors`, `motor`, `motors`, `enc`, `ramp`, `acc`,
 `adc`, `set`/`get`, `status`, `base`). The tool is reached through base's **escape** only: at boot,
-before micro-ROS, base waits `tool_wait` ms (3000 by default) for the word `tool` and Enter on the
+before Micro-XRCE-DDS, base waits `tool_wait` ms (3000 by default) for the word `tool` and Enter on the
 console or on a Wi-Fi robot's TCP terminal, or for the authenticated "lino-tool" datagram on the ping
 port (which restarts a running board into the tool). `scripts/lino_tool.py` and the web UI's Hardware
 Tests tab do exactly that. The env's `app` key selects nothing: any value but `base` prints one line
@@ -16,7 +16,7 @@ and base boots —
 [app] 'test_acc' is not an application: this firmware boots base; open the tool with the escape (type tool at boot)
 ```
 
-— so no env write can keep a robot out of micro-ROS at its next boot. `base` in the tool restarts
+— so no env write can keep a robot out of Micro-XRCE-DDS at its next boot. `base` in the tool restarts
 the board into the robot firmware. Do **not** recreate a per-tool PlatformIO project.
 
 **`set` in the tool.** The tests' own settings (`tm_pct tm_only tm_secs ta_ms ta_pct`) are held in RAM
@@ -61,8 +61,8 @@ the LED in every mode. A board that will not run the firmware is recovered throu
 
 ### The board says what it is running, in one line, at boot
 Everything that describes the ROBOT moved into the env partition and can be rewritten without a
-compiler (see *The ROS 2 distro is a BUILD property* below). What the env deliberately cannot describe is the IMAGE — the ROS 2 distro is fixed
-at link time and so is every line of code — so "which build is on this board?" had no answer from
+compiler (see *The ROS 2 distro is a run-time env property* below). What the env deliberately cannot describe is the IMAGE — every line of code
+is fixed at link time, but the ROS 2 distro is not: the native image is distro-independent — so "which build is on this board?" had no answer from
 the outside, and the only safe assumption was "not the one I just compiled". That assumption is what
 made a reflash the first step of every run, and a reflash is the step that can brick an assembled
 robot, needs the agent stopped and the bus free, and on an RP2350 can hang the board in the
@@ -71,23 +71,23 @@ robot, needs the agent stopped and the bus free, and on an RP2350 can hang the b
 So `firmware/src/main.cpp:printBanner()` prints, before anything else:
 
 ```text
-[fw] linorobot2_hardware app=base distro=lyrical built=2026-09-16 git=6aa607f uid=C3AF89DC55525350
+[fw] linorobot2_hardware app=base distro=native built=2026-09-16 git=6aa607f uid=C3AF89DC55525350
 ```
 
-`app` is the sub-firmware this boot selected, `distro` the ROS 2 distro it links against, `built` the
+`app` is the sub-firmware this boot selected, `distro` the firmware stamp (`native` for the current `lino_xrce` build), `built` the
 compile date, `git` the 7-character revision of the tree it came from — with a trailing `+` when that
 tree had uncommitted edits, so a dirty build never reads as a clean revision. Those four arrive as
 `-DFW_ROS_DISTRO` / `-DFW_GIT_REV` / `-DFW_BUILD_DATE` from **`firmware/common/build_stamp.py`**, a
 `pre:` extra_script in `common/platformio_base.ini`.
 
-**The base application repeats the banner before it starts micro-ROS.** Printed once, in the first
+**The base application repeats the banner before it starts Micro-XRCE-DDS.** Printed once, in the first
 milliseconds, it was heard by nobody: an RP2's port re-enumerates on every boot and a bench cell only
 gets the node back 2–3 s later, past `boot_serial_wait`, so every flash logged
 `banner_confirmed: false` — the flasher had verified the bytes it wrote, not what the board runs. So
 `setup()` holds the transport for `banner_hold` ms (env, default 4000, 0 disables), printing the banner
 every 500 ms, and only then calls `initUrosTransport()`: once XRCE frames own the port, text would be
 noise in the agent's stream. It runs before the watchdog is armed, and only when base goes on to
-micro-ROS.
+Micro-XRCE-DDS.
 
 ### The last field names the BOARD, and the key says what it identified
 
@@ -121,16 +121,14 @@ family gets; `mcu_probe.py` parses both, `flash_mcu.py` reports and records them
 and the cockpit header shows `chip <id>` or `flash <id>` beside the detected MCU — different words,
 on purpose.
 
-**`distro` is in the banner because the revision alone cannot identify an image.** The release matrix
-is four boards x two distros (see *The ROS 2 distro is a BUILD property* below), the two halves are built from the *same* source at the *same*
-revision, and `board_microros_distro` is fixed at link time — so `git=` is identical on both and the
-env partition cannot carry the difference. Without this field `mcu_probe.py` answered `up_to_date`
-for a board carrying the jazzy image when a lyrical run asked for it, and the failure that follows
-names nothing at all: the agent starts, the board boots, both look healthy, and the two never
-discover each other because they do not speak the same micro-ROS. `build_stamp.py` reads the value
-from `env.GetProjectOption("board_microros_distro")`; `distro_for_env()` in `mcu_probe.py` derives
-the host's side of the comparison from the env name (bare = jazzy, `_lyrical` suffix = lyrical),
-which is the same convention `one_click_pipeline.py:resolve_pio_env()` uses.
+**`distro` is in the banner because the revision alone cannot identify an image.** With native
+`lino_xrce` every image is stamped `FW_ROS_DISTRO=native` (see *The ROS 2 distro is a run-time
+env property* below), so `distro=native` says the image links both `/cmd_vel` types and picks one
+at run time from the env partition's `stamped_cmd_vel` — it no longer names a per-distro build.
+Historically, before the native build, the release matrix was per-distro and
+`board_microros_distro` was fixed at link time, so `git=` was identical on the jazzy and lyrical
+halves and `mcu_probe.py` answered `up_to_date` for the wrong one; the banner field was added for
+that. The field is still printed, still parsed, and still never invented (see below).
 
 The field is **optional in the parser and never invented**. A board flashed before it existed prints
 no `distro=`, parses fine, and reports `unstated` — the comparison is simply skipped for it. Guessing
@@ -286,7 +284,7 @@ the detected driver names to the sensor factories.
 Detection wins over the configured name, and that is deliberate: the YAML is a claim about the
 hardware and the bus is the hardware. Trusting a wrong claim produces the worst failure this firmware
 has — `imu->init()` returns false, `setup()` enters the fatal `flashLED(3)` loop, the board never
-reaches micro-ROS, and the Cockpit sees a board that will not connect and nothing saying why — while
+reaches Micro-XRCE-DDS, and the Cockpit sees a board that will not connect and nothing saying why — while
 the tool's `i2c` scan, in the same image, could have read the right
 answer in 30 ms. Every override is printed and syslogged, so a config that disagrees with the bus is
 visible rather than silently routed around. A chip this image has no driver for (a BNO055, say) gets
@@ -404,7 +402,7 @@ one instead of "no banner".
 are built with `ARDUINO_USB_CDC_ON_BOOT=1`, so `Serial` is the chip's native USB (HW CDC/JTAG on
 GPIO 19/20) and UART0 (GPIO 43/44) is `Serial0`, which nothing used. That fits the DevKit and not
 a board whose only USB is a bridge on UART0 -- the Yahboom's is a CP2102 on 43/44, and the
-released image printed its banner, and ran micro-ROS, into a port the board does not have. The
+released image printed its banner, and ran Micro-XRCE-DDS, into a port the board does not have. The
 MCU is the same, so the choice is the env's: `base_controller.console` (`usb`, the default, or
 `uart0`; Config Studio's "ESP32-S3 Console Port") is read at the top of `setup()`, before the
 first print, and every `Serial.` in this tree goes through `lino_console`
@@ -422,7 +420,7 @@ driver: ±8 g and ±1000 dps at 200 Hz low-noise with the 25 Hz UI filter, and o
 burst (temperature, six axes) in the byte order `INTF_CONFIG0` declares.
 
 The window is measured rather than assumed, because the report rides in the publish path and that
-path does not start until the micro-ROS agent connects. On a serial leg the agent is already
+path does not start until the Micro-XRCE-DDS agent connects. On a serial leg the agent is already
 waiting and the window is 5.0 s; over Wi-Fi the board must join an AP first and the same board at
 the same ODR reported 1576 edges in 7.9 s. Both are 200 Hz. A fixed "in the first 5 s" label read
 correctly only in the first case.
@@ -504,23 +502,32 @@ build_flags = -Iinclude -DCONFIG_PATH=\"custom/lino_base_config.h\"
 
 ---
 
-### The ROS 2 distro is a BUILD property — the one thing the env cannot carry
-`board_microros_distro` selects the precompiled micro_ros library the firmware links against, so a jazzy
-image will not talk to a lyrical agent. It cannot move into the `env` partition the way pins, transport and
-credentials did: it is fixed at link time. `[env] board_microros_distro = jazzy` in
-`firmware/common/platformio_base.ini` is the default, and `firmware/platformio.ini` carries an explicit
-`<env>_lyrical` for each released board. **Do not try to drive it from `${sysenv.VAR}`** — PlatformIO 6.2
-has no default for an unset variable, it interpolates to the empty string, and the build breaks in a way
-that does not name the cause.
+### The ROS 2 distro is a run-time env property — native `lino_xrce`, six distro-independent profiles
 
-Releases therefore ship **6 boards x 3 distros = 18 firmware images** (`scripts/build_prebuilt.py`),
-every one of them named `<board>-<distro>`: `pico2-jazzy` and `pico2-lyrical`, not `pico2` and
-`pico2-lyrical`. The RP2 family is four of those images: the plain `pico` / `pico2` (no radio, no
-`-D HAS_WIFI`) and the W boards `picow` / `pico2w` (CYW43, Wi-Fi for syslog/OTA). The two are not
-interchangeable and a board flashed with the wrong one enumerates and then does nothing useful, so
-the distro is in the name rather than implied by its absence. The PlatformIO envs stay asymmetric —
-`[env:pico2]` is pinned to jazzy — and `fetch_prebuilt.py` maps an env to its profile, so
-`fetch_prebuilt.py pico2` still resolves to `pico2-jazzy`.
+The firmware compiles directly against eProsima Micro-XRCE-DDS-Client + Micro-CDR through the
+in-tree `lino_xrce` library (`firmware/common/lib/lino_xrce`), with generated CDR serializers.
+There is no `micro_ros_platformio` / `rclc` / `rmw_microxrcedds` build, no per-distro precompiled
+`libmicroros.a`, no `board_microros_distro`, and no `.meta` rebuild dance. Every image is stamped
+`FW_ROS_DISTRO=native` and links both `/cmd_vel` types; the type is chosen at run time from the
+4 KB `env` partition key `stamped_cmd_vel` (`0` = Jazzy `Twist`, `1` = Lyrical/Rolling
+`TwistStamped`). `scripts/mcu_env.py` resolves `stamped_cmd_vel: auto` from `ROS_DISTRO` when the
+env is written, so switching distro means rewriting the env block, not reflashing the application.
+
+Releases therefore ship **one distro-independent binary per MCU**: six PlatformIO profiles —
+`pico`, `picow`, `pico2`, `pico2w`, `esp32`, `esp32s3` — plus one Arduino UNO Q Zephyr binary
+(`FW_ROS_DISTRO=native`, same run-time `stamped_cmd_vel` rule). The `*_lyrical` / `*_rolling`
+PlatformIO envs that remain in `firmware/platformio.ini` are thin aliases of the base envs and
+build the identical native image. The RP2 family is four of the six profiles: the plain
+`pico` / `pico2` (no radio, no `-D HAS_WIFI`) and the W boards `picow` / `pico2w` (CYW43, Wi-Fi
+for syslog/OTA only; RP2 XRCE runs over USB serial). `scripts/build_prebuilt.py` builds exactly
+these six profiles (`DISTROS = ("native",)`); `scripts/fetch_prebuilt.py` normalizes legacy
+`<board>-<distro>` names to the bare profile.
+
+> **Historical.** Before the native build, `board_microros_distro` selected a precompiled
+> micro-ROS library fixed at link time, releases shipped 6 boards × 3 distros = 18 images named
+> `<board>-<distro>`, and a distro switch required a reflash. The lessons below that predate
+> `lino_xrce` (per-distro library drift, `.meta` cache cleaning, DRAM margins) describe that
+> regime; they are kept as history, not as current build instructions.
 
 ### The env block is MCU-independent; only where it lives is not
 The block itself — CRC32 then NUL-separated `key=value` — is the same on every board.
@@ -569,7 +576,7 @@ is the Arduino/WiFi baseline, not the tool).
 **Do not try to reuse the serial or LiDAR 4 KB buffers as scratch.** They are not arrays:
 `setRxBufferSize()` is a size hint that `HardwareSerial::begin()` hands to the IDF UART driver,
 which allocates the ring internally and exposes no pointer. The lever that does work is not
-allocating them for modes that do not use them — `adc_calibrate` needs neither the micro-ROS
+allocating them for modes that do not use them — `adc_calibrate` needs neither the Micro-XRCE-DDS
 serial rings (4+4 KB) nor the LiDAR UART (4 KB), which is 12 KB not spent rather than 4 KB
 recycled.
 
@@ -582,10 +589,10 @@ also fixes a factor-of-two inconsistency in the original, which interpolated sub
 `j/10` of each interval but reported their positions at `j/5` — **so the emitted table differs
 from the legacy one wherever the ADC curve is non-linear.**
 
-### The RP2 family is excluded from the Wi-Fi micro-ROS transport
+### The RP2 family is excluded from the Wi-Fi Micro-XRCE-DDS transport
 `transport: udp4` is **ESP32-only**. This is not a capability check and picow/pico2w are not radioless:
 their CYW43 sits behind an SPI/PIO link, and that link cannot sustain the **50 Hz control loop** once
-micro-ROS traffic rides over it. Wi-Fi on those boards exists for **syslog and OTA** — bursty traffic
+Micro-XRCE-DDS traffic rides over it. Wi-Fi on those boards exists for **syslog and OTA** — bursty traffic
 that tolerates the bandwidth — and that stays enabled; only the transport is excluded, so
 `gen_firmware_header.py` still emits `WIFI_AP_LIST` for them.
 
@@ -604,7 +611,7 @@ decides at boot; `-e esp32` builds gendrv, and `transport=` in the env picks the
 ### The SparkFun XRP Controller runs the Pico 2 W image
 `config/reference/xrp_config.yaml` is the SparkFun XRP robot kit: the XRP Controller (RP2350B,
 16 MB flash, 8 MB PSRAM, Raspberry Pi RM2 radio) on the kit's 2WD chassis. It has no image of its
-own: it runs `pico2w-jazzy` / `pico2w-lyrical` (`-e pico2w`), with an XRP env block. The image is
+own: it runs the distro-independent `pico2w` image (`-e pico2w`), with an XRP env block. The image is
 built for the RP2350B's 48 GPIO (see the base table above); what the XRP wires differently from a
 Pico 2 W travels in the env:
 
@@ -629,7 +636,7 @@ maps the `xrp` controller to `pico2w`. Every pin below agrees across SparkFun's 
 | LED | on the RM2, pin 64 |
 | USB | SparkFun's own firmware `1b4f:0046`; with the Pico 2 W image `2e8a:f00f`; BOOTSEL `2e8a:000f`, the RP2350's own ROM |
 
-Transport is micro-ROS over USB serial; the radio carries syslog and OTA. The kinematics are the
+Transport is Micro-XRCE-DDS over USB serial; the radio carries syslog and OTA. The kinematics are the
 kit's (60 mm wheels, 155 mm track, 140 rpm at 4.5 V), not the default chassis, and its Nav2 limits
 are what `drivetrain_report.py` derives for those motors: 0.16 m/s on the path, 0.19 m/s at the
 smoother's ceiling. The wiring is from SparkFun's schematic and XRPLib; motor and encoder
@@ -638,7 +645,7 @@ directions are confirmed by driving a kit, not by the build.
 ### The Maker's Pet mini runs the ESP32 image
 `config/reference/makerspet_mini_config.yaml` is the Maker's Pet 120 mm build pack: an ESP32 30-pin
 DevKit on the kit's BDC-30P motor board, two 12 V N20 encoder gearmotors, an LDROBOT LD14P and no
-IMU. It runs `esp32-jazzy` / `esp32-lyrical` with its own env block; every pin and constant is the
+IMU. It runs the distro-independent `esp32` image with its own env block; every pin and constant is the
 vendor's own (`kaiaai/firmware`, `kaiaai-esp32/data/config_mini_bdc_30p.yaml`).
 
 | part | wiring |
@@ -658,7 +665,7 @@ The LD14P sends the LD19 packet but differs in two ways, and both are handled by
   `LDLiDAR_LD14P` and drops the ToF filter, and on its own serial port it sends the start command
   too (`scripts/prepare_docker_vendor.sh`).
 
-Transport is micro-ROS over Wi-Fi (`udp4`), and the scan is forwarded beside it (`lidar.comm_mode:
+Transport is Micro-XRCE-DDS over Wi-Fi (`udp4`), and the scan is forwarded beside it (`lidar.comm_mode:
 udp`), as the kit itself runs. The kinematics are the kit's (43 mm wheels, 105 mm track, 180 rpm), not
 the default chassis, and the Nav2 limits are what `drivetrain_report.py` derives for those motors:
 0.12 m/s on the path, 0.14 m/s at the smoother's ceiling. With no IMU, the heading comes from the
@@ -667,9 +674,9 @@ not by the build.
 
 ### The NULLLAB Maker-ESP32 PRO runs the ESP32 image
 The NULLLAB (emakefun) Maker-ESP32 PRO (`nulllab_esp32_pro`) is a reference design: an ESP32 with a
-CH340G on USB and four RZ7889 dual-PWM motor bridges. It runs `esp32-jazzy` / `esp32-lyrical` with its
+CH340G on USB and four RZ7889 dual-PWM motor bridges. It runs the distro-independent `esp32` image with its
 own env block; the pins are from the vendor's schematic (`github.com/nulllaborg`). It has no IMU or
-battery sense pin, and the LD19 plugs into the robot computer. Transport is serial micro-ROS at
+battery sense pin, and the LD19 plugs into the robot computer. Transport is Micro-XRCE-DDS over serial at
 1.5 Mbaud over the CH340G (the GenDrv's rate; the chip runs to 2 Mbaud), with Wi-Fi for syslog and
 OTA. It is a controller design on the one default chassis.
 
@@ -689,7 +696,7 @@ that (520 class, ~2.5 A) belongs on the PH2.0 DC ports, with only its encoder on
 
 ### The GOOUUU ESP32-S3-CAM runs the ESP32-S3 image
 `config/reference/goouuu_s3_cam_config.yaml` is the GOOUUU ESP32-S3-CAM v1.3 (ESP32-S3 N16R8, OV3660) as
-a robot's only MCU: a 2WD differential drive on a dual-PWM bridge, micro-ROS over Wi-Fi and the LD19
+a robot's only MCU: a 2WD differential drive on a dual-PWM bridge, Micro-XRCE-DDS over Wi-Fi and the LD19
 sent to the robot computer over UDP. It runs `esp32s3-jazzy` / `esp32s3-lyrical`; the console is the
 board's CH340 on UART0 (`console: uart0`), which frees the native USB pins for an encoder. The camera
 keeps 4-13 and 15-18, flash and PSRAM 26-37; the firmware drives neither the camera nor the bus servos
@@ -711,7 +718,7 @@ Directions are confirmed by driving a robot, not by the build.
 
 ### The Pimoroni Motor 2040 runs the Pico image
 `config/reference/pimoroni_motor2040_config.yaml` is the Pimoroni Motor 2040: an RP2040 with two DRV8833
-dual bridges, four encoder ports and a supply sense, on micro-ROS over its native USB. Pins are from
+dual bridges, four encoder ports and a supply sense, on Micro-XRCE-DDS over its native USB. Pins are from
 Pimoroni's board header (`pimoroni-pico`, `libraries/motor2040/motor2040.hpp`). A controller design on
 the one default chassis, mecanum (or 4WD with `kinematics.base_type: skid_steer`).
 
@@ -732,7 +739,7 @@ driving a robot, not by the build.
 
 ### The Cytron Maker Pi RP2040 runs the Pico image
 `config/reference/cytron_maker_pi_rp2040_config.yaml` is the Cytron Maker Pi RP2040: an RP2040 with an
-MX1508 dual bridge, seven Grove ports and a supply sense, on micro-ROS over its native USB. Pins are
+MX1508 dual bridge, seven Grove ports and a supply sense, on Micro-XRCE-DDS over its native USB. Pins are
 from Cytron's datasheet. A 2WD controller design on the one default chassis.
 
 | part | wiring |
@@ -822,7 +829,7 @@ addresses, so "which machine?" becomes a configuration value that can be wrong i
 
 | what the board dials | key (`config/secrets.yaml`) | default port | why |
 |---|---|---|---|
-| micro-ROS agent | `micro_ros.agent_ip` | 8888 | `micro_ros_agent` is a ROS 2 node, and docs/flashing.md puts the ROS 2 runtime on the robot |
+| Micro-XRCE-DDS agent | `micro_ros.agent_ip` | 8888 | `micro_xrce_agent` (the `MicroXRCEAgent` binary) runs on the robot computer, and docs/flashing.md puts the ROS 2 runtime on the robot |
 | sim/real LiDAR | inherits `agent_ip` | 8889 | the LiDAR driver is a ROS 2 node too |
 | syslog receiver | `telemetry.syslog_server` | 5140 / 514 | could be either side — but put it with the others |
 
@@ -834,7 +841,7 @@ mistake rather than three independent ones.
 
 Two ways to get this wrong, both of which produce a board that boots perfectly and is never heard
 from: pointing the keys at the laptop you happen to be browsing from, or at any machine other than
-the one running `micro_ros_agent` — the agent the board is dialling is not running there.
+the one running `micro_xrce_agent` — the agent the board is dialling is not running there.
 
 **The syslog port is `5140` by default, and it is a default rather than a fixed value.** It used to
 be 514-with-a-5140-fallback, decided by whether the process could bind a privileged port — which made
@@ -864,7 +871,7 @@ was (`wifiWanted()`, cached — it is a boot-time fact and the loop runs at 50 H
 measured on the board, not inferred from the agent log. Which is what the next section is for.
 
 ### Dual core is for a serial robot, and the radio overrides it
-`use_dual_core` pins `moveBase()` to core 0 so the micro-ROS core only reads sensors and
+`use_dual_core` pins `moveBase()` to core 0 so the Micro-XRCE-DDS core only reads sensors and
 publishes. On the GenDrv with QMI8658 + AK09918 + INA219 + BMP280 over 1.5 Mbaud serial that is
 **43 -> 49 Hz** (`/imu/data_raw` 48.8, `/odom/unfiltered` 48.9). It is not a Wi-Fi feature and
 must not run with the radio on: `controlTask` holds `portENTER_CRITICAL` around `moveBase()`,
@@ -899,11 +906,12 @@ two 6×6 covariances is ~720. `UCLIENT_CUSTOM_TRANSPORT_MTU=1024` in the user me
 a best-effort odometry possible; it costs a few KB of stream buffers. A best-effort writer never
 matches a reliable subscriber, so the launch tree has to agree before this becomes a default.
 
-**A meta change needs the micro-ROS library cleaned.** `micro_ros_platformio` builds
-`libmicroros` once per env and then links the cached copy; editing a `.meta` does not rebuild it.
-Before `pio run` after a meta change: `rm -rf firmware/.pio/libdeps/<env>/micro_ros_platformio/{libmicroros,build}`,
-then check `grep CUSTOM_TRANSPORT_MTU firmware/.pio/libdeps/<env>/micro_ros_platformio/build/mcu/install/include/uxr/client/config.h`.
-CI and the release build start from a clean tree, so they pick the metas up on their own.
+> **Historical (pre-`lino_xrce`).** A `.meta` change then needed the `micro_ros_platformio`
+> library cleaned: it built `libmicroros` once per env and linked the cached copy, so editing a
+> `.meta` did not rebuild it (`rm -rf firmware/.pio/libdeps/<env>/micro_ros_platformio/{libmicroros,build}`,
+> then check `CUSTOM_TRANSPORT_MTU` in the generated `uxr/client/config.h`). The native
+> `lino_xrce` build has no `micro_ros_platformio`, no cached `libmicroros` and no `.meta` files:
+> there is nothing to clean.
 
 **Default: off; the env key `dual_core` turns it on** (`mcu_env.py` writes it from `use_dual_core`).
 Only ESP32 silicon has the second core (`HAS_DUAL_CORE` in `main.cpp`); an RP2 ignores the key.
@@ -934,7 +942,7 @@ differential template leaves behind (EKF `vy` fusion, `min_y_velocity_threshold`
 smoother's `y` limits).
 
 ### UART1 is the board's own diagnostic channel (`diag_tx`)
-micro-ROS owns UART0, so once the session is up the board has no console. The ESP32 has a second
+Micro-XRCE-DDS owns UART0, so once the session is up the board has no console. The ESP32 has a second
 UART whose TX can go out any pin; on the GenDrv `LIDAR_SERIAL 1` on GPIO 4 is already wired to a
 USB bridge on the bench, and when no LiDAR is using that UART it is free. `--set diag_tx=4`
 (`diag_baud`, default 230400 — any rate works, this is not the LiDAR's wire) makes the firmware
@@ -1101,7 +1109,7 @@ runs with `wifi=0`. The emulator's counters carry `udp_noradio` so a bench can s
 ### An AP that does not answer must not stop the boot
 An unbounded `while (wifiMulti.run() != WL_CONNECTED) delay(500);` stops a board whose AP refuses
 it inside `setup()`: the console ends at `[wifi] using SSID '<x>' from the env partition` and stays
-there — no I2C scan, no banner, no micro-ROS, no syslog (which needs that radio), and no reset
+there — no I2C scan, no banner, no Micro-XRCE-DDS, no syslog (which needs that radio), and no reset
 either, so it looks bricked while it is in fact waiting.
 
 The wait is bounded (`WIFI_CONNECT_TIMEOUT_MS`, 20 s) and says which way it went; the robot
@@ -1464,7 +1472,9 @@ prefix silently, because a silent drop splits one robot's graph across two
 namespaces; the message allocations in `setup()` go to `rclErrorLoop()`, because
 a board that cannot build its publishers is not a robot.
 
-### Pin the fork's micro-ROS repos to the distro's own branch
+### Historical: pin the fork's micro-ROS repos to the distro's own branch
+
+> Pre-`lino_xrce` history: the native build no longer compiles a per-distro micro-ROS library, so this pinning rule no longer applies. Kept because it explains the DRAM drift below.
 
 The build inputs came from `hippo5329/micro_ros_platformio`, whose
 `microros_utils/repositories.py` lists, per distro, the repositories the

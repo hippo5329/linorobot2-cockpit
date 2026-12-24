@@ -4,7 +4,7 @@ What the README's Quick Start leaves out on purpose: which engine, rootless or r
 why the board goes in first. Nothing here is required reading — `scripts/install_docker.sh`
 makes these choices for you.
 
-**Which Linux does not matter.** ROS 2 (Lyrical by default, or Jazzy), the whole stack and
+**Which Linux does not matter.** ROS 2 (Lyrical by default, or Jazzy or Rolling), the whole stack and
 every tool run *inside the container*, so the distribution and release on the robot computer
 are not part of the equation: Raspberry Pi OS, Debian, an older Ubuntu, Fedora, Arch all
 work. You are not installing ROS 2 and you do not need the Ubuntu release a ROS distro is

@@ -2,19 +2,19 @@
 
 > **From a bare microcontroller to SLAM, Nav2 and a saved map — in one click, from a browser.**
 
-[![ROS 2](https://img.shields.io/badge/ROS%202-Jazzy%20%7C%20Lyrical-blue.svg)](https://docs.ros.org/)
+[![ROS 2](https://img.shields.io/badge/ROS%202-Jazzy%20%7C%20Lyrical%20%7C%20Rolling-blue.svg)](https://docs.ros.org/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-lightgrey.svg)](LICENSE)
 
-Linorobot2 Cockpit is a web supervisor, prebuilt micro-ROS firmware and a ROS 2 navigation stack for
+Linorobot2 Cockpit is a web supervisor, prebuilt native Micro-XRCE-DDS firmware (`lino_xrce`) and a ROS 2 navigation stack for
 [linorobot2](https://github.com/linorobot/linorobot2)-style mobile robots. It runs in Docker on the
 **robot computer**, the Linux machine the microcontroller is plugged into, and is driven from any
 browser on the network.
 
-- **One click** detects and flashes the board, writes the robot's settings, starts micro-ROS, and runs
+- **One click** detects and flashes the board, writes the robot's settings, starts the `micro_xrce_agent` (MicroXRCEAgent), and runs
   SLAM and Nav2 through to a saved map.
 - **Simulation first:** a bare board with nothing wired, or no board at all, runs the real firmware with
   simulated motors, IMU and LiDAR, so the whole stack works before you build anything.
-- **No compiling:** releases ship firmware for each supported microcontroller and multi-arch Docker images.
+- **No compiling:** releases ship one distro-independent firmware binary per supported microcontroller (six PlatformIO profiles plus one UNO Q Zephyr binary) and multi-arch Docker images for Jazzy, Lyrical and Rolling. Switching ROS 2 distro does not require reflashing the application — only the `stamped_cmd_vel` key in the 4 KB `env` partition changes.
 - **One YAML file per robot**, kept in your own git repository in `~/linorobot2-config/`.
 
 ## Quick start
