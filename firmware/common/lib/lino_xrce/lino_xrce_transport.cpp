@@ -92,6 +92,12 @@ size_t lino_xrce_arduino_transport_write(uxrCustomTransport *transport,
      * the real FIFO free-space count, not the Stream base default. */
     static uint8_t tx_stage[4096];
     size_t sent_total = 0;
+    /* Bounded safety timeout for the whole write: if the host is
+     * unplugged (or the TinyUSB FIFO never drains) availableForWrite()
+     * stays 0 forever, and an unbounded wait would hang the control
+     * loop. Give up after 50 ms and report the partial count, exactly
+     * as a stream refusal (w == 0) already does. */
+    const uint32_t tx_deadline_start = millis();
     while (sent_total < len) {
         size_t chunk = len - sent_total;
         if (chunk > sizeof(tx_stage)) chunk = sizeof(tx_stage);
@@ -100,6 +106,7 @@ size_t lino_xrce_arduino_transport_write(uxrCustomTransport *transport,
         while (staged < chunk) {
             int avail = ctx->stream->availableForWrite();
             if (avail <= 0) {
+                if ((int32_t)(millis() - tx_deadline_start) >= 50) break;
                 delayMicroseconds(50);
                 yield();
                 continue;

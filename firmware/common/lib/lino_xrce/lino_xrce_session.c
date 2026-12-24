@@ -305,8 +305,22 @@ bool lino_xrce_session_publish(lino_xrce_session_t *s, uxrObjectId datawriter,
                                bool reliable, bool (*serialize)(ucdrBuffer *, const void *),
                                const void *msg)
 {
-    /* uxr_prepare_output_stream re-initializes the buffer over the stream
-     * buffer, so serialize into it AFTER preparing (measure first). */
+    /* Serialize ONCE into scratch, then copy the bytes into the stream
+     * buffer prepared by uxr_prepare_output_stream(). The old code
+     * serialized every message twice (measure pass + stream pass); on
+     * the RP2040 (no hardware FPU) that doubled the CDR cost of every
+     * Odometry/Imu/MagneticField/BatteryState/Range/Env publish.
+     *
+     * The copy is byte-identical to serializing straight into the
+     * prepared buffer: both buffers start at origin 0 / offset 0 with
+     * last_data_size 0 -- scratch via ucdr_init_buffer(), and the
+     * prepared buffer via the ucdr_init_buffer() inside
+     * uxr_prepare_output_stream() (after the WRITE_DATA header) -- so
+     * every alignment decision (ucdr_buffer_alignment, relative to
+     * ub->offset) is made from the same starting state. And
+     * ucdr_serialize_array_uint8_t() is a plain memcpy with no
+     * alignment (1-byte elements), so it cannot re-pad or re-order
+     * the already-aligned scratch bytes. */
     static uint8_t scratch[8192];
     ucdrBuffer measure;
     ucdr_init_buffer(&measure, scratch, sizeof(scratch));
@@ -316,7 +330,7 @@ bool lino_xrce_session_publish(lino_xrce_session_t *s, uxrObjectId datawriter,
     ucdrBuffer ub;
     uxr_prepare_output_stream(&s->session, stream, datawriter, &ub, len);
     if (ucdr_buffer_has_error(&ub)) return false;
-    if (!serialize(&ub, msg) || ucdr_buffer_has_error(&ub)) return false;
+    if (!ucdr_serialize_array_uint8_t(&ub, scratch, len) || ucdr_buffer_has_error(&ub)) return false;
     if (s->defer_depth == 0) uxr_flash_output_streams(&s->session);
     return true;
 }

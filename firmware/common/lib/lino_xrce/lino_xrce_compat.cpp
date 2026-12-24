@@ -301,11 +301,22 @@ static void drain_subs(rclc_executor_t *e)
 }
 static void maybe_timer(rclc_executor_t *e)
 {
-    if (!e->timer || !e->timer->valid) return;
+    if (!e->timer || !e->timer->valid || e->timer->period_ns <= 0) return;
     int64_t now = uxr_nanos();
     if (now - e->timer->last_call_ns >= e->timer->period_ns) {
         int64_t last = e->timer->last_call_ns;
-        e->timer->last_call_ns = now;
+        if (last == 0 || now - last > 2 * e->timer->period_ns) {
+            /* First tick, or more than two periods behind: re-anchor
+             * to now and drop the missed ticks instead of firing a
+             * burst of catch-up callbacks. */
+            e->timer->last_call_ns = now;
+        } else {
+            /* Fixed phase: advance by exactly one period, not to
+             * `now`. Setting last_call_ns = now accumulated every
+             * 1-3 ms of USB/CPU jitter as permanent rate loss
+             * (20 ms + 3 ms = 23 ms -> 43 Hz on the RP2040). */
+            e->timer->last_call_ns = last + e->timer->period_ns;
+        }
         e->timer->callback(e->timer, last);
     }
 }
