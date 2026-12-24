@@ -379,7 +379,7 @@ def check_agent_port_status(
                 f"docker ps --no-trunc --format '{{{{.ID}}}}|{{{{.Names}}}}|{{{{.Image}}}}|{{{{.Command}}}}' 2>/dev/null || true; "
                 f"podman ps --no-trunc --format '{{{{.ID}}}}|{{{{.Names}}}}|{{{{.Image}}}}|{{{{.Command}}}}' 2>/dev/null || true; "
                 f"echo '---PROCESSES---'; "
-                f"pgrep -fa 'micro_ros_agent' 2>/dev/null || true"
+                f"pgrep -fa 'MicroXRCEAgent|micro_ros_agent' 2>/dev/null || true"
             )
         else:
             script = (
@@ -417,7 +417,7 @@ def check_agent_port_status(
                 pass
         output_parts.append("---PROCESSES---")
         try:
-            pr = subprocess.run(["pgrep", "-fa", "micro_ros_agent"], capture_output=True, text=True, timeout=2)
+            pr = subprocess.run(["pgrep", "-fa", "MicroXRCEAgent|micro_ros_agent"], capture_output=True, text=True, timeout=2)
             output_parts.append(pr.stdout)
         except Exception:
             pass

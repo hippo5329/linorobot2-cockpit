@@ -25,6 +25,9 @@
 #include <sys/time.h>     // settimeofday(): CLOCK_REALTIME back to 0 at boot, see setup()
 #endif
 #include <micro_ros_platformio.h>
+#ifdef LINO_XRCE_NATIVE
+#include "lino_xrce.h"  // root header: pulls the lino_xrce library into LDF
+#endif
 #include <stdio.h>
 
 #include <rcl/rcl.h>
@@ -1545,11 +1548,18 @@ void setup()
     }
     best_effort = envFlag("best_effort", true);
     {
-        // Twist through jazzy, TwistStamped from kilted on -- the host's rule
-        // (gen_firmware_header.distro_stamps_cmd_vel), from this image's distro.
+        // Runtime selection, not compile-time: the env partition's
+        // `stamped_cmd_vel` (written by the flasher / host_firmware from the
+        // run's ROS distro) decides Twist vs TwistStamped, so one native
+        // binary serves Jazzy, Lyrical and Rolling. Only a legacy
+        // distro-stamped image (FW_ROS_DISTRO=jazzy/lyrical/rolling) falls
+        // back to its stamp when the env is unset; a native image
+        // (FW_ROS_DISTRO=native) defaults to unstamped Twist, the
+        // backward-compatible default, and the env writers always set it.
         const char *d = FW_DISTRO;
         const bool unstamped = !strcmp(d, "humble") || !strcmp(d, "iron") || !strcmp(d, "jazzy");
-        stamped_cmd_vel = envFlag("stamped_cmd_vel", !unstamped);
+        const bool stamped_default = strcmp(d, "native") && strcmp(d, "unknown") ? !unstamped : false;
+        stamped_cmd_vel = envFlag("stamped_cmd_vel", stamped_default);
     }
     if (env_present)
     {

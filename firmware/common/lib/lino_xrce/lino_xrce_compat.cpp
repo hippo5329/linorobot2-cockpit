@@ -3,6 +3,7 @@
 // and common/lib use, on top of lino_xrce_session (Micro-XRCE-DDS-Client +
 // Micro-CDR only). No rcl, rclc, rmw, rosidl or colcon anywhere in this file.
 #include <cstring>
+#include <strings.h>
 #include <cstdlib>
 #include <ctime>
 #include <chrono>
@@ -13,9 +14,47 @@
 #include "micro_ros_utilities/string_utilities.h"
 #include "lino_xrce_session.h"
 #include "mcu_env.h"
+#if !defined(LINO_HOST)
+#include "lino_xrce_transport.h"
+#include <Arduino.h>
+#if defined(ARDUINO_ARCH_RP2040)
+#include "lino_console.h"
+#endif
+#endif
 
+#if !defined(LINO_HOST)
+// Board time base for the XRCE client (upstream src/c/util/time.c is
+// excluded from the PIO build: it needs clock_gettime, absent in
+// newlib-nano). Monotonic microseconds from the platform timer.
+#if defined(ARDUINO_ARCH_RP2040)
+#include <pico/time.h>
+#elif defined(ESP32)
+#include <esp_timer.h>
+#endif
+extern "C" int64_t uxr_millis(void)
+{
+#if defined(ARDUINO_ARCH_RP2040)
+    return (int64_t)(time_us_64() / 1000);
+#elif defined(ESP32)
+    return (int64_t)(esp_timer_get_time() / 1000);
+#else
+    return (int64_t)millis();
+#endif
+}
+extern "C" int64_t uxr_nanos(void)
+{
+#if defined(ARDUINO_ARCH_RP2040)
+    return (int64_t)time_us_64() * 1000;
+#elif defined(ESP32)
+    return (int64_t)esp_timer_get_time() * 1000;
+#else
+    return (int64_t)micros() * 1000;
+#endif
+}
+#else
 extern "C" int64_t uxr_millis(void);
 extern "C" int64_t uxr_nanos(void);
+#endif
 
 namespace {
 lino_xrce_session_t g_session;
@@ -24,6 +63,13 @@ bool g_time_synced = false;
 int g_domain_id = 0;
 char g_agent_ip[64] = "127.0.0.1";
 uint16_t g_agent_port = 8888;
+bool g_use_udp = false;
+#if !defined(LINO_HOST)
+lino_xrce_arduino_transport_t g_arduino_ctx;
+#if defined(LINO_XRCE_HAVE_WIFI_UDP)
+WiFiUDP g_wifi_udp;
+#endif
+#endif
 
 enum Kind {
     K_ODOMETRY, K_IMU, K_MAG, K_BATTERY, K_BOOL, K_RANGE, K_PRESSURE,
@@ -47,12 +93,48 @@ void on_twist_stamped(void *user, const geometry_msgs__msg__TwistStamped *msg)
     }
 }
 
+/* Install the transport (and session object) without connecting, so
+ * rmw_uros_ping_agent() can probe before createEntities(). */
+bool install_session_transport(void)
+{
+#if !defined(LINO_HOST)
+    /* Board: serial (framing=true) or WiFiUDP (framing=false), chosen at
+     * boot from the env partition by initUrosTransport(). */
+    if (g_use_udp) {
+#if defined(LINO_XRCE_HAVE_WIFI_UDP)
+        lino_xrce_arduino_transport_init_udp(&g_arduino_ctx, &g_wifi_udp, g_agent_ip, g_agent_port);
+        lino_xrce_session_init_with_callbacks(&g_session, g_agent_ip, g_agent_port,
+            (uint16_t)g_domain_id, 0x4C494E4F, false,
+            lino_xrce_arduino_transport_open, lino_xrce_arduino_transport_close,
+            lino_xrce_arduino_transport_write, lino_xrce_arduino_transport_read,
+            &g_arduino_ctx);
+#else
+        return false; /* env asks for udp4 on a board with no Wi-Fi */
+#endif
+    } else {
+#if defined(ARDUINO_ARCH_RP2040)
+        lino_xrce_arduino_transport_init_serial(&g_arduino_ctx, &linoConsoleStream());
+#else
+        lino_xrce_arduino_transport_init_serial(&g_arduino_ctx, &Serial);
+#endif
+        lino_xrce_session_init_with_callbacks(&g_session, g_agent_ip, g_agent_port,
+            (uint16_t)g_domain_id, 0x4C494E4F, true,
+            lino_xrce_arduino_transport_open, lino_xrce_arduino_transport_close,
+            lino_xrce_arduino_transport_write, lino_xrce_arduino_transport_read,
+            &g_arduino_ctx);
+    }
+#else
+    lino_xrce_session_init(&g_session, g_agent_ip, g_agent_port, (uint16_t)g_domain_id, 0x4C494E4F);
+#endif
+    lino_xrce_session_set_twist_callback(&g_session, on_twist, nullptr);
+    lino_xrce_session_set_twist_stamped_callback(&g_session, on_twist_stamped, nullptr);
+    return true;
+}
+
 bool ensure_session(void)
 {
     if (g_session_ready) return true;
-    lino_xrce_session_init(&g_session, g_agent_ip, g_agent_port, (uint16_t)g_domain_id, 0x4C494E4F);
-    lino_xrce_session_set_twist_callback(&g_session, on_twist, nullptr);
-    lino_xrce_session_set_twist_stamped_callback(&g_session, on_twist_stamped, nullptr);
+    if (!install_session_transport()) return false;
     if (!lino_xrce_session_connect(&g_session)) return false;
     g_session_ready = true;
     return true;
@@ -208,9 +290,7 @@ rcl_ret_t rclc_executor_fini(rclc_executor_t *) { return RCL_RET_OK; }
 
 rmw_ret_t rmw_uros_ping_agent(int timeout_ms, int attempts)
 {
-    if (!g_session_ready) {
-        lino_xrce_session_init(&g_session, g_agent_ip, g_agent_port, (uint16_t)g_domain_id, 0x4C494E4F);
-    }
+    if (!g_session_ready && !install_session_transport()) return RMW_RET_ERROR;
     return lino_xrce_session_ping(&g_session, timeout_ms, (uint8_t)attempts) ? RMW_RET_OK : RMW_RET_ERROR;
 }
 rmw_ret_t rmw_uros_sync_session(int timeout_ms)
@@ -242,15 +322,25 @@ lino_string_t micro_ros_string_utilities_set(lino_string_t str, const char *s)
 // C++ linkage: main.cpp declares these without extern "C".
 bool initUrosTransport(void)
 {
-    // Native host: UDP only, address from the env partition (same keys as
+    // Address + transport from the env partition (same keys as
     // uros_transport.cpp). The session itself is created in
-    // rclc_support_init_with_options; this only records the address.
+    // rclc_support_init_with_options; this only records the choice.
     const char *ip = envGet("agent_ip", "127.0.0.1");
     if (ip && ip[0]) std::snprintf(g_agent_ip, sizeof(g_agent_ip), "%s", ip);
     g_agent_port = (uint16_t)envU16("agent_port", 8888);
+#if defined(LINO_HOST)
+    g_use_udp = true; /* host Sim MCU is udp4 only */
+#else
+    const char *mode = envGet("transport", "serial");
+    g_use_udp = (::strcasecmp(mode, "udp4") == 0 || ::strcasecmp(mode, "udp") == 0
+                 || ::strcasecmp(mode, "wifi") == 0);
+#if !defined(LINO_XRCE_HAVE_WIFI_UDP)
+    if (g_use_udp) g_use_udp = false; /* no Wi-Fi on this board: serial only */
+#endif
+#endif
     return true;
 }
-bool urosTransportIsUdp(void) { return true; }
+bool urosTransportIsUdp(void) { return g_use_udp; }
 
 
 

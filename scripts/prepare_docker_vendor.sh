@@ -846,6 +846,38 @@ ATD_PY
     echo "[vendor] ${pkg}: ament_target_dependencies -> target_link_libraries"
 done
 
+# ldlidar_stl_ros2/src/demo.cpp: the topic-mode wait loop spins the node
+# with the free rclcpp::spin_some(node), removed in Rolling. Spin through
+# one executor for the whole wait instead (a scoped executor per pass
+# would add/remove the node 20 times a second), and remove the node
+# before raw_exec takes it below.
+DEMO="${VENDOR}/ldlidar_stl_ros2/src/demo.cpp"
+if [ -f "$DEMO" ] && grep -q 'rclcpp::spin_some(node);' "$DEMO"; then
+    python3 - "$DEMO" <<'DEMO_PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+old = """    auto wait_start = std::chrono::steady_clock::now();
+    while (rclcpp::ok() && !ldlidarnode->WaitLidarCommConnect(50)) {
+      rclcpp::spin_some(node);"""
+new = """    // Rolling removed the free rclcpp::spin_some(node); spin through an
+    // executor instead, and remove the node before raw_exec takes it below.
+    rclcpp::executors::SingleThreadedExecutor wait_exec;
+    wait_exec.add_node(node);
+    auto wait_start = std::chrono::steady_clock::now();
+    while (rclcpp::ok() && !ldlidarnode->WaitLidarCommConnect(50)) {
+      wait_exec.spin_some();"""
+assert s.count(old) == 1, "demo.cpp: topic-mode wait loop changed upstream"
+s = s.replace(old, new)
+old = """    RCLCPP_INFO(node->get_logger(), "ldlidar raw topic communication connected.");"""
+new = """    wait_exec.remove_node(node);
+    RCLCPP_INFO(node->get_logger(), "ldlidar raw topic communication connected.");"""
+assert s.count(old) == 1, "demo.cpp: topic-mode wait end changed upstream"
+s = s.replace(old, new)
+open(p, "w").write(s)
+DEMO_PY
+    echo "[vendor] ldlidar_stl_ros2: topic-mode wait spins through an executor (Rolling)"
+fi
+
 # rclcpp::spin_some(node) free function is removed in Rolling (deprecated since
 # Kilted/Lyrical). Replace with a scoped SingleThreadedExecutor, which works on
 # Jazzy, Lyrical, and Rolling and detaches the node cleanly when leaving scope.

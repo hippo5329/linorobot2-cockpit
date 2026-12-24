@@ -1,3 +1,6 @@
+#if !defined(LINO_XRCE_NATIVE)
+// Native (Phase 3): lino_xrce_compat.cpp installs the transport instead;
+// this file is empty in native builds (LDF still pulls it in by name).
 #include <Arduino.h>
 #include "config.h"
 #include "uros_transport.h"
@@ -205,3 +208,4 @@ bool initUrosTransport(void)
                                   platformio_transport_read);
     return false;
 }
+#endif /* !LINO_XRCE_NATIVE */

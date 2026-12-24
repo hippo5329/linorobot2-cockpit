@@ -183,10 +183,10 @@ def _agent_start(a: Dict) -> str:
         return f'{pre_clean}podman run --rm --replace -it --name "uros_agent_{mode}" --net=host --privileged -v /dev:/dev {dev_flags} -e ROS_DOMAIN_ID=0 {img} {agent_args}'
     if engine == "docker":
         return f'{pre_clean}docker run --rm --net=host --privileged -v /dev:/dev {dev_flags} -e ROS_DOMAIN_ID=0 {img} {agent_args}'
-    # native
-    run_line = f"ros2 run micro_ros_agent micro_ros_agent udp4 -p {port}" if transport == "udp4" \
-        else f"ros2 run micro_ros_agent micro_ros_agent serial --dev {shlex.quote(device)} -b {baud}"
-    return f"{ros_setup_shell(distro)}; [ -f ~/uros_ws/install/setup.bash ] && source ~/uros_ws/install/setup.bash; {pre_clean}{run_line}"
+    # native: MicroXRCEAgent, no ROS setup needed
+    run_line = f"MicroXRCEAgent udp4 -p {port}" if transport == "udp4" \
+        else f"MicroXRCEAgent serial --dev {shlex.quote(device)} -b {baud}"
+    return f"{pre_clean}{run_line}"
 
 
 def _agent_prepare(a: Dict) -> str:
@@ -215,17 +215,10 @@ def _agent_prepare(a: Dict) -> str:
         return (f'echo ">>> micro-ROS agent: using {bin_} container image (skipping build from source)"; '
                 f'if ! command -v {bin_} >/dev/null 2>&1; then echo "ERROR: {bin_} is not installed" >&2; exit 1; fi; '
                 f'IMG="{img}"; {pull_block}echo AGENT_DOCKER_READY')
-    return f"{ros_setup_shell(distro)}; " + "; ".join([
-        "[ -f ~/uros_ws/install/setup.bash ] && source ~/uros_ws/install/setup.bash",
-        ("if ros2 pkg prefix micro_ros_agent >/dev/null 2>&1; then echo AGENT_FOUND; "
-         "else sudo apt-get install -y ros-$ROS_DISTRO-micro-ros-agent >/dev/null 2>&1; "
-         "source /opt/ros/$ROS_DISTRO/setup.bash 2>/dev/null; "
-         "if ros2 pkg prefix micro_ros_agent >/dev/null 2>&1; then echo AGENT_APT_OK; "
-         "else mkdir -p ~/uros_ws/src && cd ~/uros_ws/src && "
-         "{ [ -d micro_ros_agent ] || git clone -b $ROS_DISTRO https://github.com/micro-ROS/micro-ROS-Agent.git micro_ros_agent || git clone -b rolling https://github.com/micro-ROS/micro-ROS-Agent.git micro_ros_agent; } && "
-         "{ [ -d micro_ros_msgs ] || git clone -b $ROS_DISTRO https://github.com/micro-ROS/micro_ros_msgs.git micro_ros_msgs || git clone -b rolling https://github.com/micro-ROS/micro_ros_msgs.git micro_ros_msgs; } && "
-         "cd ~/uros_ws && colcon build && echo AGENT_BUILT; fi; fi"),
-    ])
+    # Native: MicroXRCEAgent is installed by the image (docker/Dockerfile,
+    # stage xrce-agent) at /usr/local/bin/MicroXRCEAgent. No build needed.
+    return ("if command -v MicroXRCEAgent >/dev/null 2>&1; then echo AGENT_FOUND; "
+            "else echo 'ERROR: MicroXRCEAgent not installed (rebuild the cockpit image)' >&2; exit 1; fi")
 
 
 # --------------------------------------------------------------------------

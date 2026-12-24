@@ -23,9 +23,10 @@ ENV PYTHONUNBUFFERED=1 \
     PLATFORMIO_CORE_DIR=/pio \
     PLATFORMIO_SETTING_ENABLE_TELEMETRY=0
 
-# cmake and build-essential are not optional: on the first `pio run` of a
-# micro-ROS env, micro_ros_platformio colcon-builds the ament dev dependencies
-# FOR THE HOST before it cross-compiles anything.
+# git is not optional: on the first `pio run` of an env, common/xrce_native.py
+# clones the pinned Micro-XRCE-DDS-Client + Micro-CDR (firmware/xrce_pins.env)
+# and compiles them with the platform toolchain. cmake/build-essential stay
+# for the host native build (firmware/host/native).
 ARG APT_PROXY=""
 RUN if [ -n "$APT_PROXY" ]; then echo "Acquire::http::Proxy \"$APT_PROXY\";" > /etc/apt/apt.conf.d/01proxy; fi; \
     apt-get update && apt-get install -y --no-install-recommends \

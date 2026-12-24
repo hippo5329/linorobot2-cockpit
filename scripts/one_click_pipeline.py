@@ -743,10 +743,10 @@ def is_unoq_env(pio_env: str) -> bool:
 def resolve_pio_env(pio_env: str, distro: str) -> str:
     """The PlatformIO env that matches the ROS 2 distro of the run.
 
-    The distro is the one property of an image that cannot travel in the env
-    partition: board_microros_distro is fixed at link time, and a jazzy image
-    never holds a session with a lyrical agent -- silently. Anything but jazzy
-    maps to the `<env>_<distro>` variant firmware/platformio.ini declares.
+    Native (Phase 3): every env builds the identical distro-independent
+    binary, so `<env>_<distro>` is only a thin alias kept for callers that
+    name it. Anything but jazzy maps to the `<env>_<distro>` variant
+    firmware/platformio.ini declares.
     """
     if not distro or distro == "jazzy" or pio_env.endswith(f"_{distro}"):
         return pio_env
@@ -828,7 +828,7 @@ def port_holders(path: str, proc: str = "/proc") -> list:
 
 
 def release_serial_port(serial_port: str):
-    """Release the serial port from micro_ros_agent or any other holder, by PID."""
+    """Release the serial port from MicroXRCEAgent or any other holder, by PID."""
     if not serial_port or not os.path.exists(serial_port):
         return
     immune = _immune_pids()
@@ -852,7 +852,7 @@ def release_serial_port(serial_port: str):
                 continue
             argv = parts[2] if len(parts) > 2 else ""
             exe = os.path.basename(argv.split()[0]) if argv.split() else ""
-            if parts[1] != "micro_ros_agent" and exe != "micro_ros_agent":
+            if parts[1] not in ("MicroXRCEAgent", "micro_ros_agent") and exe not in ("MicroXRCEAgent", "micro_ros_agent"):
                 continue
             try:
                 signal_pid(int(parts[0]), signal.SIGINT)

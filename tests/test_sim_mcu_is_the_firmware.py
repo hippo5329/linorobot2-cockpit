@@ -81,7 +81,10 @@ def test_bringup_and_the_pipeline_make_one_decision():
     assert "host_firmware.binary()" in launch and "host_firmware.write_env(" in launch
     assert 'no_board = sim_base_arg or (controller_name == "sim" and host_fw_bin is None)' in launch
     assert 'name="sim_mcu_firmware"' in launch
-    assert "RMW_IMPLEMENTATION=rmw_microxrcedds" in launch, "rcl refuses a Fast DDS stack's RMW name"
+    # Native (Phase 3): sim_base_node links only Micro-XRCE-DDS-Client +
+    # Micro-CDR, so no ROS setup / RMW_IMPLEMENTATION to source for it.
+    assert "RMW_IMPLEMENTATION" not in launch
+    assert "host_firmware.setup_script()" not in launch
     pipe = read("scripts", "one_click_pipeline.py")
     assert "host_firmware.binary()" in pipe
     assert 'sim_base:=true" if sim_mcu' not in pipe, "the pipeline must not force the rclpy base"
@@ -90,9 +93,11 @@ def test_bringup_and_the_pipeline_make_one_decision():
 def test_the_image_builds_the_client_where_it_is_used():
     df = read("docker", "Dockerfile")
     stage = df[df.index("AS hostfw"):df.index("Stage 2")]
-    assert "build_client_ws.sh /opt/hosturos_ws" in stage
-    assert "/uros_ws" not in stage.replace("never at /uros_ws", ""), "the agent's workspace is not the client's"
-    assert "COPY --from=hostfw /opt/hosturos_ws /opt/hosturos_ws" in df
+    # Native (Phase 3): firmware/host/native CMake build, no colcon /
+    # hosturos_ws / micro-ROS client workspace.
+    assert "cmake -S /src/firmware/host/native" in stage
+    assert "hosturos_ws" not in stage and "build_client_ws.sh" not in stage
+    assert "COPY --from=hostfw /opt/sim_base_node /opt/sim_base_node" in df
     assert "LINO_GIT_REV=${{ github.sha }}" in read(".github", "workflows", "release.yml")
 
 

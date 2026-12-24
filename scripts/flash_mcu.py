@@ -613,16 +613,16 @@ def rom_boot_lines(text: str, limit: int = 8) -> list:
 
 
 def release_serial_port(serial_port: str):
-    """Safely release the serial port from micro_ros_agent or other holders (Directive 6)."""
+    """Safely release the serial port from MicroXRCEAgent or other holders (Directive 6)."""
     if not serial_port or not os.path.exists(serial_port):
         return
 
-    # 1. Safely signal any running micro_ros_agent PID
+    # 1. Safely signal any running MicroXRCEAgent / legacy micro_ros_agent PID
     try:
         ps_res = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True, timeout=5)
         if ps_res.returncode == 0:
             for line in ps_res.stdout.splitlines():
-                if "micro_ros_agent" in line and "grep" not in line and "launch" not in line:
+                if ("MicroXRCEAgent" in line or "micro_ros_agent" in line) and "grep" not in line and "launch" not in line:
                     parts = line.strip().split()
                     if parts:
                         try:

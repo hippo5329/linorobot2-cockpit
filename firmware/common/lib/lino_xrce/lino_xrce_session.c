@@ -2,6 +2,9 @@
 #include "lino_xrce_session.h"
 #include <stdio.h>
 #include <string.h>
+/* POSIX UDP transport only on the host (LINO_HOST) or a plain Unix build.
+ * Arduino board builds install serial / WiFiUDP callbacks instead. */
+#if defined(LINO_HOST) || !defined(ARDUINO)
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <netinet/in.h>
@@ -9,6 +12,8 @@
 #include <unistd.h>
 #include <errno.h>
 #include <time.h>
+#define LINO_XRCE_HAVE_POSIX_UDP 1
+#endif
 #define LINO_XRCE_DEBUG 0
 #if LINO_XRCE_DEBUG
 #include <stdio.h>
@@ -17,14 +22,38 @@
 #define LDBG(...)
 #endif
 
+#ifdef LINO_XRCE_HAVE_POSIX_UDP
 static int64_t now_ms(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
+#endif
+
+/* TimeSyncWithCb (eProsima example): running-average offset filter so
+ * uxr_epoch_nanos() stays monotonic/smooth over serial/Wi-Fi jitter. */
+static void on_time(uxrSession *session, int64_t current_timestamp,
+                    int64_t transmit_timestamp, int64_t received_timestamp,
+                    int64_t originate_timestamp, void *args)
+{
+    lino_xrce_session_t *s = (lino_xrce_session_t *)args;
+    int64_t offset = ((current_timestamp - originate_timestamp) -
+                      (transmit_timestamp - received_timestamp)) / 2;
+    if (s->time_samples == 0) {
+        session->time_offset = offset;
+    } else {
+        /* Running average, as in the example; keep it bounded by only
+         * folding in samples that are not wildly off the current estimate. */
+        if (offset > session->time_offset - 1000000 && offset < session->time_offset + 1000000)
+            session->time_offset = (session->time_offset * (int64_t)s->time_samples + offset)
+                                    / (int64_t)(s->time_samples + 1);
+    }
+    s->time_samples++;
+}
 
 /* ---- POSIX UDP custom transport (host / Sim MCU) ---- */
+#ifdef LINO_XRCE_HAVE_POSIX_UDP
 static bool transport_open(uxrCustomTransport *t)
 {
     lino_xrce_session_t *s = (lino_xrce_session_t *)t->args;
@@ -72,6 +101,7 @@ static size_t transport_read(uxrCustomTransport *t, uint8_t *buf, size_t len, in
     ssize_t n = recv(s->sock, buf, len, 0);
     return (n < 0) ? 0 : (size_t)n;
 }
+#endif /* LINO_XRCE_HAVE_POSIX_UDP */
 
 static void on_topic(uxrSession *session, uxrObjectId object_id,
                      uint16_t request_id, uxrStreamId stream_id,
@@ -90,8 +120,8 @@ static void on_topic(uxrSession *session, uxrObjectId object_id,
     }
 }
 
-void lino_xrce_session_init(lino_xrce_session_t *s, const char *agent_ip,
-                            uint16_t agent_port, uint16_t domain_id, uint32_t key)
+static void session_common_init(lino_xrce_session_t *s, const char *agent_ip,
+                                uint16_t agent_port, uint16_t domain_id, uint32_t key)
 {
     memset(s, 0, sizeof(*s));
     snprintf(s->agent_ip, sizeof(s->agent_ip), "%s", agent_ip ? agent_ip : "127.0.0.1");
@@ -101,15 +131,43 @@ void lino_xrce_session_init(lino_xrce_session_t *s, const char *agent_ip,
     s->sock = -1;
     s->next_id = 1;
     s->participant = uxr_object_id(0x01, UXR_PARTICIPANT_ID);
-    uxr_set_custom_transport_callbacks(&s->transport, false,
-        transport_open, transport_close, transport_write, transport_read);
     uxr_init_session(&s->session, &s->transport.comm, s->key);
     uxr_set_topic_callback(&s->session, on_topic, s);
+    uxr_set_time_callback(&s->session, on_time, s);
+}
+
+void lino_xrce_session_init(lino_xrce_session_t *s, const char *agent_ip,
+                            uint16_t agent_port, uint16_t domain_id, uint32_t key)
+{
+    session_common_init(s, agent_ip, agent_port, domain_id, key);
+#ifdef LINO_XRCE_HAVE_POSIX_UDP
+    s->transport_is_posix = true;
+    s->transport_args = s;
+    uxr_set_custom_transport_callbacks(&s->transport, false,
+        transport_open, transport_close, transport_write, transport_read);
+#else
+    /* No POSIX transport on a board: callers must use
+     * lino_xrce_session_init_with_callbacks() (see lino_xrce_transport.h). */
+    s->transport_is_posix = false;
+    s->transport_args = NULL;
+#endif
+}
+
+void lino_xrce_session_init_with_callbacks(lino_xrce_session_t *s, const char *agent_ip,
+                            uint16_t agent_port, uint16_t domain_id, uint32_t key,
+                            bool framing, open_custom_func open, close_custom_func close,
+                            write_custom_func write, read_custom_func read,
+                            void *transport_args)
+{
+    session_common_init(s, agent_ip, agent_port, domain_id, key);
+    s->transport_is_posix = false;
+    s->transport_args = transport_args;
+    uxr_set_custom_transport_callbacks(&s->transport, framing, open, close, write, read);
 }
 
 bool lino_xrce_session_ping(lino_xrce_session_t *s, int timeout_ms, uint8_t attempts)
 {
-    if (!uxr_init_custom_transport(&s->transport, s)) return false;
+    if (!uxr_init_custom_transport(&s->transport, s->transport_args)) return false;
     bool ok = uxr_ping_agent_attempts(&s->transport.comm, timeout_ms, attempts);
     return ok;
 }
@@ -130,7 +188,7 @@ static bool wait_status(lino_xrce_session_t *s, const uint16_t *reqs, size_t n, 
 
 bool lino_xrce_session_connect(lino_xrce_session_t *s)
 {
-    if (!uxr_init_custom_transport(&s->transport, s)) return false;
+    if (!uxr_init_custom_transport(&s->transport, s->transport_args)) return false;
     if (!uxr_ping_agent_attempts(&s->transport.comm, 100, 3)) return false;
     if (!uxr_create_session(&s->session)) return false;
     s->out_be = uxr_create_output_best_effort_stream(&s->session, s->out_be_buf, sizeof(s->out_be_buf));

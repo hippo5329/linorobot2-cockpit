@@ -12,10 +12,11 @@ did not fit the classic ESP32's DRAM, and stayed listed in build_prebuilt.py's
 profile table and firmware/prebuilt/README.md the whole time. The drift was
 invisible because nothing compared the two.
 
-The CI check is deliberately one-directional: CI omits picow_wifi and
-pico2w_wifi on purpose (they differ from their siblings by build flags, not by
-code paths worth a runner), so it must be a superset of what ships, not an
-equal.
+The CI check is one-directional: CI builds every env behind a shipped
+profile, plus the per-distro aliases, so it must be a superset of what
+ships, not an equal. (The Wi-Fi-only variants of the W boards were
+dropped: ROS runs over USB serial on them, Wi-Fi is kept for OTA and
+syslog only.)
 """
 import os
 import re

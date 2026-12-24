@@ -75,11 +75,18 @@ def agent_rt_prefix() -> list:
 
 
 def agent_cmd() -> list:
-    """The micro-ROS agent's own executable, not `ros2 run`: `ros2 run` stays resident as a
-    Python process for as long as the agent runs -- 145 MB of the UNO Q's 3.6 GB, where the
-    whole stack left Nav2 under 400 MB to start in (MC200, 2026-10-16). The argv is passed
-    through untouched either way (the agent's parser overruns on launch_ros's --ros-args).
-    Falls back to `ros2 run` when the package cannot be resolved here."""
+    """The native MicroXRCEAgent executable (Phase 3): /usr/local/bin/MicroXRCEAgent,
+    built from eProsima/Micro-XRCE-DDS-Agent at the pinned SHA. No ROS setup,
+    no `ros2 run` (which stays resident as a Python process -- 145 MB of the
+    UNO Q's 3.6 GB). Falls back to a MicroXRCEAgent on PATH, then to the
+    legacy `ros2 run micro_ros_agent` only on an image that still has it."""
+    for exe in ("/usr/local/bin/MicroXRCEAgent", "MicroXRCEAgent"):
+        if exe == "MicroXRCEAgent":
+            import shutil
+            if shutil.which(exe):
+                return [exe]
+        elif os.access(exe, os.X_OK):
+            return [exe]
     try:
         from ament_index_python.packages import get_package_prefix
         exe = os.path.join(get_package_prefix("micro_ros_agent"), "lib", "micro_ros_agent", "micro_ros_agent")
@@ -657,22 +664,14 @@ def launch_setup(context, *args, **kwargs):
             respawn_delay=1.0,
         ),
         # 3b. The Sim MCU's firmware, on this computer (see host_fw_bin above):
-        # the agent's client, booting from the env block a flash would write.
-        # Sourcing the host client workspace for THIS process only: it carries
-        # micro-ROS builds of the message packages and rmw_microxrcedds, which
-        # the rest of the stack must not see. RMW_IMPLEMENTATION too: the stack
-        # runs Fast DDS (the image sets it container-wide) and rcl checks the
-        # rmw it is bound to against it -- "Expected RMW implementation
-        # identifier of 'rmw_fastrtps_cpp' but instead found 'rmw_microxrcedds',
-        # exiting with 102" on every respawn, the first time this ran in the
-        # image. Said here, the same check now PROVES the firmware is on
-        # micro-ROS. Respawned like a board that the watchdog reboots.
+        # the native sim_base_node binary, booting from the env block a flash
+        # would write. No ROS setup / RMW to source: it links only
+        # Micro-XRCE-DDS-Client + Micro-CDR. Respawned like a board that the
+        # watchdog reboots.
         (
             None if not host_fw_bin else ExecuteProcess(
                 cmd=["bash", "-c",
-                     f"source {host_firmware.setup_script()} && "
-                     f"RMW_IMPLEMENTATION=rmw_microxrcedds LINO_ENV_BIN={host_fw_env} "
-                     f"exec {host_fw_bin}"],
+                     f"LINO_ENV_BIN={host_fw_env} exec {host_fw_bin}"],
                 name="sim_mcu_firmware",
                 output="screen",
                 respawn=True,

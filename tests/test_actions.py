@@ -18,8 +18,8 @@ import actions  # noqa: E402
 def test_agent_start_native_serial():
     cmd = actions.build("agent_start", {"engine": "native", "transport": "serial",
                                         "device": "/dev/ttyUSB0", "baud": 921600, "distro": "jazzy"})
-    assert "micro_ros_agent serial --dev /dev/ttyUSB0 -b 921600" in cmd
-    assert "source" in cmd  # ROS sourcing prepended
+    assert "MicroXRCEAgent serial --dev /dev/ttyUSB0 -b 921600" in cmd
+    assert "source" not in cmd  # native agent needs no ROS setup
 
 
 def test_agent_start_udp_has_no_device():

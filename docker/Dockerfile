@@ -2,13 +2,13 @@
 # Dockerfile — the Linorobot2 Cockpit runtime for the ROBOT COMPUTER
 #
 # Runs on the computer the microcontroller is plugged into (RPi 5 / Jetson /
-# any Linux box): the web supervisor, micro_ros_agent, the ROS 2 stack and the
+# any Linux box): the web supervisor, MicroXRCEAgent, the ROS 2 stack and the
 # flashing tools (esptool, picotool). Firmware is normally a prebuilt release
 # image fetched at run time; building needs docker/Dockerfile.pio instead.
 #
 # LINUX ONLY, and must run with `network_mode: host`:
 #   * flashing is over USB, which Docker Desktop cannot pass through
-#   * Wi-Fi transport needs the board to reach micro_ros_agent's UDP port on
+#   * Wi-Fi transport needs the board to reach MicroXRCEAgent's UDP port on
 #     the LAN, which a NAT'd Docker Desktop VM cannot offer
 # =============================================================================
 ARG ROS_DISTRO=jazzy
@@ -42,103 +42,99 @@ RUN git clone --depth 1 -b "${PICOTOOL_VERSION}" https://github.com/raspberrypi/
  && /tmp/picotool/build/picotool version
 
 # ---------------------------------------------------------------------------
-# Stage 1b — micro_ros_agent, built from source against THIS image's ROS 2.
+# Stage 1b — MicroXRCEAgent, native CMake build (Phase 3).
 #
-# The published image was tried first and does not survive contact with the
-# serial transport. Its binary is linked against a different ROS 2 build than
-# ros:<distro>-ros-base, and the mismatch surfaces as
-#
-#     *** stack smashing detected ***: terminated
-#
-# the instant the agent opens a tty -- immediately after "logger setup", inside
-# TermiosAgentLinux.cpp. So it is built from source, against this image's ROS 2.
-#
-# Worth recording: the udp4 probe PASSED on the prebuilt binary. Only the serial
-# path crashes, so a transport-agnostic smoke test is not evidence of anything.
-# Both transports are probed below.
-#
-# Built at /uros_ws so the install prefix colcon bakes into its setup scripts is
-# the path the runtime stage mounts it at.
+# eProsima/Micro-XRCE-DDS-Agent at the SHA pinned in firmware/xrce_pins.env
+# (UXRCE_AGENT_REF), built with its superbuild (Fast-CDR / Fast-DDS /
+# Micro-CDR / Micro-XRCE-DDS-Client / spdlog from source) and installed to
+# /usr/local. No ROS 2 setup, no colcon, no micro_ros_msgs: the agent is a
+# standalone binary, `MicroXRCEAgent udp4 -p <port>` /
+# `MicroXRCEAgent serial --dev <dev> -b <baud>`. The runtime stage copies
+# /usr/local/bin/MicroXRCEAgent and its shared libraries from here.
 # ---------------------------------------------------------------------------
-FROM ros:${ROS_DISTRO}-ros-base AS uros
+FROM ros:${ROS_DISTRO}-ros-base AS xrce-agent
 ARG ROS_DISTRO
 ARG APT_PROXY=""
 RUN if [ -n "$APT_PROXY" ]; then echo "Acquire::http::Proxy \"$APT_PROXY\";" > /etc/apt/apt.conf.d/01proxy; fi; \
     apt-get update && apt-get install -y --no-install-recommends \
-        git build-essential cmake python3-colcon-common-extensions \
-        libasio-dev libtinyxml2-dev libssl-dev \
+        git build-essential cmake pkg-config ca-certificates \
+        libasio-dev libtinyxml2-dev libssl-dev libfoonathan-memory-dev \
+        libzstd-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
-# The micro-ROS agent keeps the default build type (no CMAKE_BUILD_TYPE), as in
-# rc-20261004.1. Built Release in rc-20261004.2, the ESP32-S3 lyrical legs failed 3 of 7
-# (transforms half a second behind, /imu/data never arriving, a drift off course)
-# against 0 of 7 on the default build, same board and tree. Not proven, but the
-# exploration fix never needed it; tests/test_image_builds_release.py names it.
-RUN mkdir -p /uros_ws/src \
- && git clone --depth 1 -b ${ROS_DISTRO} https://github.com/micro-ROS/micro-ROS-Agent.git \
-        /uros_ws/src/micro-ROS-Agent \
- && git clone --depth 1 -b ${ROS_DISTRO} https://github.com/micro-ROS/micro_ros_msgs.git \
-        /uros_ws/src/micro_ros_msgs \
- && . /opt/ros/${ROS_DISTRO}/setup.sh \
- && cd /uros_ws \
- && colcon build --merge-install --packages-up-to micro_ros_agent 2>&1 | tail -20 \
- && rm -rf /uros_ws/build /uros_ws/log /uros_ws/src
+COPY firmware/xrce_pins.env /src/firmware/xrce_pins.env
+RUN set -a; . /src/firmware/xrce_pins.env; set +a; \
+    git clone -q "$UXRCE_AGENT_REPO" /opt/Micro-XRCE-DDS-Agent \
+ && git -C /opt/Micro-XRCE-DDS-Agent checkout -q "$UXRCE_AGENT_REF" \
+ && cmake -S /opt/Micro-XRCE-DDS-Agent -B /opt/Micro-XRCE-DDS-Agent/build \
+        -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release \
+        -DUAGENT_SUPERBUILD=ON -DUAGENT_BUILD_TESTS=OFF \
+ && cmake --build /opt/Micro-XRCE-DDS-Agent/build -j"$(nproc)" \
+ && cmake --install /opt/Micro-XRCE-DDS-Agent/build \
+ && ldconfig \
+ && MicroXRCEAgent --help | head -5 \
+ && rm -rf /opt/Micro-XRCE-DDS-Agent
 
 # ---------------------------------------------------------------------------
-# Stage 1b — the Sim MCU: the firmware compiled for the robot computer.
+# Stage 1c — the Sim MCU: the firmware compiled for the robot computer.
 #
-# firmware/host/app builds src/main.cpp and every firmware library, unmodified,
-# against a shim of the Arduino surface, and links a micro-ROS CLIENT (not the
-# host's Fast DDS): a UDP4 client of micro_ros_agent, exactly as an ESP32 on
-# Wi-Fi is. scripts/host_firmware.py and bringup.launch.py run it as the Sim
-# MCU. See firmware/host/README.md.
-#
-# The client workspace is built at /opt/hosturos_ws, the path it is used from
-# (colcon bakes the prefix), and never at /uros_ws, which is the agent's. Two
-# layers so the slow one caches: the client first, from only its inputs; then
-# the firmware, from the whole tree.
+# firmware/host/native builds src/main.cpp and every firmware library,
+# unmodified, with -DLINO_XRCE_NATIVE against lino_xrce (Micro-XRCE-DDS-Client
+# + Micro-CDR only, pinned in firmware/xrce_pins.env) into ONE
+# distro-independent `sim_base_node` binary: a UDP4 client of
+# MicroXRCEAgent, exactly as an ESP32 on Wi-Fi is. No colcon, no
+# hosturos_ws, no rcl/rclc/rmw. scripts/host_firmware.py and
+# bringup.launch.py run it as the Sim MCU. Installed to
+# /opt/sim_base_node/bin/sim_base_node.
 # ---------------------------------------------------------------------------
 FROM ros:${ROS_DISTRO}-ros-base AS hostfw
 ARG ROS_DISTRO
 ARG APT_PROXY=""
 ARG LINO_GIT_REV=unknown
 RUN if [ -n "$APT_PROXY" ]; then echo "Acquire::http::Proxy \"$APT_PROXY\";" > /etc/apt/apt.conf.d/01proxy; fi; \
-    apt-get update \
- # The same snapshot the runtime stage upgrades to: the firmware links the
- # system rcl, and on a rolling-snapshot distro a stale base disagrees with the
- # runtime about the rosidl ABI (see the upgrade in the runtime stage).
- && apt-get upgrade -y --no-install-recommends \
- && apt-get install -y --no-install-recommends \
-        git build-essential cmake python3-colcon-common-extensions python3-venv python3-yaml \
- && rm -rf /var/lib/apt/lists/*
-COPY firmware/host/build_client_ws.sh firmware/host/client.repos.txt firmware/host/host.meta \
-     firmware/host/client_meta.py /src/firmware/host/
-COPY firmware/esp32.meta /src/firmware/
-RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
- && bash /src/firmware/host/build_client_ws.sh /opt/hosturos_ws ${ROS_DISTRO} > /tmp/client.log 2>&1 \
-    || { tail -40 /tmp/client.log; exit 1; }; \
-    tail -3 /tmp/client.log \
- && rm -rf /opt/hosturos_ws/build /opt/hosturos_ws/log /opt/hosturos_ws/src /tmp/client.log
-# The third-party Arduino libraries, from the boards' own lib_deps list, through
-# platformio's registry (build stage only; nothing of pio reaches the runtime).
+    apt-get update && apt-get install -y --no-install-recommends \
+        git build-essential cmake python3-venv python3-yaml ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 COPY firmware /src/firmware
 COPY scripts /src/scripts
 COPY config /src/config
+# Micro-CDR + Micro-XRCE-DDS-Client at the pinned SHAs, built once here.
+RUN set -a; . /src/firmware/xrce_pins.env; set +a; \
+    for spec in "MICRO_CDR $MICRO_CDR_REPO $MICRO_CDR_REF /opt/micro-cdr" \
+                "UXRCE_CLIENT $UXRCE_CLIENT_REPO $UXRCE_CLIENT_REF /opt/xrce-client"; do \
+        set -- $spec; repo=$2; ref=$3; dest=$4; \
+        git clone -q "$repo" "$dest" && git -C "$dest" checkout -q "$ref"; \
+    done \
+ && cmake -S /opt/micro-cdr -B /opt/micro-cdr/build -DCMAKE_INSTALL_PREFIX=/opt/microcdr \
+        -DCMAKE_BUILD_TYPE=Release -DUCDR_ISOLATED_INSTALL=OFF \
+ && cmake --build /opt/micro-cdr/build -j"$(nproc)" && cmake --install /opt/micro-cdr/build \
+ && cmake -S /opt/xrce-client -B /opt/xrce-client/build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_PREFIX_PATH=/opt/microcdr \
+        -DUCLIENT_SUPERBUILD=OFF -DUCLIENT_BUILD_TESTS=OFF -DUCLIENT_BUILD_EXAMPLES=OFF \
+        -DUCLIENT_PROFILE_DISCOVERY=OFF -DUCLIENT_PROFILE_UDP=OFF -DUCLIENT_PROFILE_TCP=OFF \
+        -DUCLIENT_PROFILE_SERIAL=OFF -DUCLIENT_PROFILE_CUSTOM_TRANSPORT=ON \
+        -DUCLIENT_PROFILE_STREAM_FRAMING=OFF -DUCLIENT_CUSTOM_TRANSPORT_MTU=1024 \
+ && cmake --build /opt/xrce-client/build -j"$(nproc)" \
+ && test -f /opt/xrce-client/build/libmicroxrcedds_client.a \
+ && test -f /opt/microcdr/lib/libmicrocdr.a
+# The third-party Arduino libraries, from the boards' own lib_deps list, through
+# platformio's registry (build stage only; nothing of pio reaches the runtime).
 RUN python3 -m venv /opt/pio && /opt/pio/bin/pip install -q platformio \
  && PATH=/opt/pio/bin:$PATH python3 /src/firmware/host/fetch_libdeps.py /tmp/libdeps > /tmp/libdeps.log 2>&1 \
     || { tail -20 /tmp/libdeps.log; exit 1; }
-RUN . /opt/ros/${ROS_DISTRO}/setup.sh && . /opt/hosturos_ws/install/local_setup.sh \
- && mkdir -p /tmp/app_ws/src /opt/hosturos_ws/gen \
- && cp -r /src/firmware/host/app /tmp/app_ws/src/lino_host_fw \
+RUN mkdir -p /opt/sim_base_node/gen \
  && python3 /src/scripts/gen_firmware_header.py --mcu host --no-embed-secrets --distro ${ROS_DISTRO} \
-        --out /opt/hosturos_ws/gen/lino_host_config.h \
- && cd /tmp/app_ws \
- && colcon build --merge-install --install-base /opt/hosturos_ws/app \
-        --cmake-args -DCMAKE_BUILD_TYPE=Release -DFIRMWARE_ROOT=/src/firmware -DLINO_LIBDEPS=/tmp/libdeps \
-                     -DLINO_HOST_HEADER=/opt/hosturos_ws/gen/lino_host_config.h \
-                     -DFW_GIT_REV=$(echo "$LINO_GIT_REV" | cut -c1-7) > /tmp/app.log 2>&1 \
-    || { grep -E "error|Error" /tmp/app.log | head -40; exit 1; }; \
-    test -x /opt/hosturos_ws/app/lib/lino_host_fw/lino_host_fw \
- && rm -rf /tmp/app_ws /tmp/libdeps /tmp/app.log
+        --out /opt/sim_base_node/gen/lino_host_config.h \
+ && cmake -S /src/firmware/host/native -B /tmp/native-build -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/opt/sim_base_node \
+        -DFIRMWARE_ROOT=/src/firmware -DLINO_LIBDEPS=/tmp/libdeps \
+        -DLINO_HOST_HEADER=/opt/sim_base_node/gen/lino_host_config.h \
+        -DMICROCDR_ROOT=/opt/microcdr -DMICROXRCE_CLIENT_ROOT=/opt/xrce-client/build \
+        -DFW_GIT_REV=$(echo "$LINO_GIT_REV" | cut -c1-7) > /tmp/native.log 2>&1 \
+    || { grep -E "error|Error" /tmp/native.log | head -40; exit 1; } \
+ && cmake --build /tmp/native-build -j"$(nproc)" >> /tmp/native.log 2>&1 \
+ && cmake --install /tmp/native-build \
+ && test -x /opt/sim_base_node/bin/sim_base_node \
+ && rm -rf /tmp/native-build /tmp/libdeps /tmp/native.log /opt/pio
 
 # ---------------------------------------------------------------------------
 # Stage 1c — Orbbec's ros2_astra_camera, the driver for the original Astra Pro
@@ -460,14 +456,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=picotool-build /tmp/picotool/build/picotool /usr/local/bin/picotool
 
-# micro_ros_agent from the build stage, copied back to the SAME path it was built at. colcon's generated setup scripts
-# bake their build-time prefix in and refuse to source from anywhere else:
-# "The build time path /uros_ws/install doesn't exist." Relocating it would mean
-# setting COLCON_CURRENT_PREFIX at every source site, which is a trap waiting for
-# the next person; keeping the path is free.
-COPY --from=uros /uros_ws/install /uros_ws/install
-# The Sim MCU (stage hostfw): the micro-ROS client libraries and the firmware.
-COPY --from=hostfw /opt/hosturos_ws /opt/hosturos_ws
+# MicroXRCEAgent (stage xrce-agent) installed to /usr/local: binary + shared
+# libraries, no ROS setup script to source. The Sim MCU (stage hostfw):
+# the native sim_base_node binary.
+COPY --from=xrce-agent /usr/local/bin/MicroXRCEAgent /usr/local/bin/MicroXRCEAgent
+COPY --from=xrce-agent /usr/local/lib /usr/local/lib
+# Fast-DDS links the system libfoonathan-memory (apt in the agent stage),
+# which lives outside /usr/local -- carry the runtime .so along.
+COPY --from=xrce-agent /usr/lib/x86_64-linux-gnu/libfoonathan_memory.so* /usr/lib/x86_64-linux-gnu/
+COPY --from=hostfw /opt/sim_base_node /opt/sim_base_node
+RUN ldconfig && MicroXRCEAgent --help | head -3 && test -x /opt/sim_base_node/bin/sim_base_node
 # Orbbec's Astra Pro driver (stage astra), at the path it was built at.
 COPY --from=astra /opt/astra_ws/install /opt/astra_ws/install
 
@@ -488,7 +486,7 @@ RUN mkdir -p /opt/cockpit-rviz /rviz \
  && chmod 1777 /rviz && chmod 0666 /rviz/*.rviz
 
 # The ROS workspace. bringup needs two packages beyond this repo:
-# ldlidar_stl_ros2 for a real LD19, and micro_ros_agent above. The driver is
+# ldlidar_stl_ros2 for a real LD19, and MicroXRCEAgent above. The driver is
 # staged into docker/vendor by scripts/prepare_docker_vendor.sh (which clones it
 # when it is not beside this repo), because COPY cannot reach outside the build
 # context.
@@ -589,19 +587,17 @@ RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
 # timeout -k because the agent ignores SIGTERM.
 RUN apt-get update && apt-get install -y --no-install-recommends socat \
     && rm -rf /var/lib/apt/lists/*
-RUN . /opt/ros/${ROS_DISTRO}/setup.sh && . /uros_ws/install/setup.sh \
- && socat -d -d pty,raw,echo=0,link=/tmp/probe_tty pty,raw,echo=0 & \
+RUN socat -d -d pty,raw,echo=0,link=/tmp/probe_tty pty,raw,echo=0 & \
     sleep 2; \
-    for probe in "udp4 --port 18888" "serial --dev /tmp/probe_tty -b 921600"; do \
-        out=$(timeout -k 2 6 ros2 run micro_ros_agent micro_ros_agent $probe 2>&1 || true); \
+    for probe in "udp4 -p 18888" "serial --dev /tmp/probe_tty -b 921600"; do \
+        out=$(timeout -k 2 6 MicroXRCEAgent $probe 2>&1 || true); \
         echo "[probe] $probe"; echo "$out" | tail -2; \
         if echo "$out" | grep -qi "stack smashing\|error while loading\|Aborted"; then \
             echo "[probe] FAILED: the agent does not survive '$probe'"; exit 1; \
         fi; \
     done
 
-ENV ROS_WS_SETUP=/opt/lino_ws/setup.bash \
-    UROS_SETUP=/uros_ws/install/setup.bash
+ENV ROS_WS_SETUP=/opt/lino_ws/setup.bash
 
 # The user's robot configs are a bind mount at /config, seeded from
 # config/reference by scripts/cockpit_paths.py on first start.

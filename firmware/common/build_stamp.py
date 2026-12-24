@@ -62,15 +62,11 @@ def git_rev():
 rev = git_rev()
 date = datetime.date.today().isoformat()
 
-# The ROS 2 distro is the one thing about an image the env partition can never
-# carry (AGENTS.md §10): board_microros_distro selects the precompiled micro_ros
-# library the firmware links against, so it is fixed at link time. That makes it
-# exactly the kind of fact the banner exists to report -- and without it the
-# banner cannot tell a jazzy image from a lyrical one built at the same
-# revision, so `mcu_probe.py` would answer `up_to_date` for a board carrying the
-# wrong half of the release matrix. The failure that follows names nothing: the
-# agent starts, the board boots, and the two never discover each other.
-distro = env.GetProjectOption("board_microros_distro", "") or "unknown"
+# Native (Phase 3): one binary per board, no distro at link time. The
+# transport and the /cmd_vel type are runtime env choices, so the banner
+# stamps "native" -- a board carrying this image talks to Jazzy, Lyrical
+# and Rolling agents alike, given the right env partition.
+distro = "native"
 
 env.Append(CPPDEFINES=[
     ("FW_GIT_REV", env.StringifyMacro(rev)),

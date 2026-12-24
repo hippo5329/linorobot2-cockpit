@@ -1,0 +1,8 @@
+{
+  "name": "lino_xrce",
+  "version": "1.0.0",
+  "description": "Native Micro-XRCE-DDS firmware layer: lino_xrce_session + rcl/rclc/rmw compat shims (LINO_XRCE_NATIVE).",
+  "license": "Apache-2.0",
+  "frameworks": ["arduino"],
+  "includeDirs": [".", "compat"]
+}

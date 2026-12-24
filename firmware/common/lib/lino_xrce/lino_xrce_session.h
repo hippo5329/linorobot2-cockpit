@@ -9,9 +9,10 @@
 // geometry_msgs/Twist and geometry_msgs/TwistStamped.
 //
 // Depends only on Micro-XRCE-DDS-Client + Micro-CDR + lino_xrce_msgs.h.
-// The transport here is POSIX UDP (host / Sim MCU). Phase 3 replaces the
-// four transport callbacks with the board's serial / WiFiUDP ones; the
-// session and entity code above them is unchanged.
+// The default transport is POSIX UDP (host / Sim MCU). Board builds install
+// the Arduino serial (framing=true) or WiFiUDP (framing=false) callbacks
+// from lino_xrce_transport.h via lino_xrce_session_init_with_callbacks();
+// the session and entity code above the transport is unchanged.
 #ifndef LINO_XRCE_SESSION_H
 #define LINO_XRCE_SESSION_H
 
@@ -46,6 +47,9 @@ typedef struct {
     char agent_ip[64];
     uint16_t agent_port;
     int sock; /* POSIX UDP socket, -1 when closed */
+    bool transport_is_posix;
+    void *transport_args; /* args passed to uxr_init_custom_transport */
+    uint64_t time_samples; /* TimeSyncWithCb running-average sample count */
     bool connected;
     uint16_t next_id; /* per-type entity counter, starting at 1 */
     /* Twist / TwistStamped dispatch */
@@ -64,6 +68,14 @@ typedef struct {
 
 void lino_xrce_session_init(lino_xrce_session_t *s, const char *agent_ip,
                             uint16_t agent_port, uint16_t domain_id, uint32_t key);
+/* Install caller-supplied uxrCustomTransport callbacks (Arduino serial /
+ * WiFiUDP). framing=true for byte streams (serial), false for datagrams
+ * (UDP). transport_args is handed to uxr_init_custom_transport(). */
+void lino_xrce_session_init_with_callbacks(lino_xrce_session_t *s, const char *agent_ip,
+                            uint16_t agent_port, uint16_t domain_id, uint32_t key,
+                            bool framing, open_custom_func open, close_custom_func close,
+                            write_custom_func write, read_custom_func read,
+                            void *transport_args);
 bool lino_xrce_session_ping(lino_xrce_session_t *s, int timeout_ms, uint8_t attempts);
 bool lino_xrce_session_connect(lino_xrce_session_t *s);
 bool lino_xrce_session_create_publisher(lino_xrce_session_t *s, const char *topic,

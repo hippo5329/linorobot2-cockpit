@@ -25,17 +25,18 @@ def test_the_lino_ws_build_is_release():
 
 
 def test_every_colcon_build_is_release_except_the_agent():
-    """lino_ws, the Sim MCU firmware built for the host and Nav2's source packages are
-    Release. The micro-ROS agent is the one deliberate exception: built Release in
-    rc-20261004.2 the ESP32-S3 lyrical legs failed 3 of 7 against 0 of 7 on the
-    default build (same board and tree), so it keeps the build rc-20261004.1 had."""
+    """Every remaining colcon build is Release. The agent is no longer a
+    colcon build at all (Phase 3): the xrce-agent stage builds
+    MicroXRCEAgent with plain CMake at the pinned SHA."""
     builds = [b for b in _colcon_builds() if "FAILED" not in b]
-    agent = [b for b in builds if "micro_ros_agent" in b]
-    assert len(agent) == 1 and "CMAKE_BUILD_TYPE" not in agent[0], agent
-    rest = [b for b in builds if "micro_ros_agent" not in b]
-    assert len(rest) >= 3, rest
-    missing = [b[:90] for b in rest if "CMAKE_BUILD_TYPE=Release" not in b]
+    assert not any("micro_ros_agent" in b for b in builds), builds
+    assert len(builds) >= 3, builds
+    missing = [b[:90] for b in builds if "CMAKE_BUILD_TYPE=Release" not in b]
     assert not missing, missing
+    df = open(os.path.join(ROOT, "docker", "Dockerfile")).read()
+    stage = df[df.index("AS xrce-agent"):df.index("AS hostfw")]
+    assert "Micro-XRCE-DDS-Agent" in stage and "CMAKE_BUILD_TYPE=Release" in stage
+    assert "UXRCE_AGENT_REF" in stage
 
 
 def test_the_host_micro_ros_client_libraries_are_release():

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run the micro-ROS agent with real-time settings, then exec it:
+"""Run MicroXRCEAgent with real-time settings, then exec it:
 
-  agent_rt.py ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyHS1 -b 2000000
+  agent_rt.py MicroXRCEAgent serial --dev /dev/ttyHS1 -b 2000000
 
 On a small robot computer the agent shares four cores with SLAM, Nav2 and a dozen Python
 nodes. Starved for tens of milliseconds it cannot drain the UART -- at 2 Mbaud a 4 KB buffer

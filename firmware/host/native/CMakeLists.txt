@@ -65,6 +65,16 @@ target_compile_definitions(sim_base_node PRIVATE
   FW_GIT_REV="${FW_GIT_REV}"
   FW_BUILD_DATE="${FW_BUILD_DATE}"
   FW_ROS_DISTRO="native")
+# The client headers live in the source tree, which may sit beside the
+# build dir (build-xrce/ next to xrce-client/) or contain it
+# (/opt/xrce-client/build inside /opt/xrce-client). Pick whichever exists.
+if(EXISTS ${MICROXRCE_CLIENT_ROOT}/../include/uxr)
+  set(XRCE_CLIENT_INCLUDE ${MICROXRCE_CLIENT_ROOT}/../include)
+elseif(EXISTS ${MICROXRCE_CLIENT_ROOT}/../xrce-client/include/uxr)
+  set(XRCE_CLIENT_INCLUDE ${MICROXRCE_CLIENT_ROOT}/../xrce-client/include)
+else()
+  set(XRCE_CLIENT_INCLUDE ${MICROXRCE_CLIENT_ROOT}/include)
+endif()
 target_include_directories(sim_base_node PRIVATE
   ${FIRMWARE_ROOT}/common/lib/lino_xrce/compat
   ${FIRMWARE_ROOT}/common/lib/lino_xrce
@@ -74,9 +84,11 @@ target_include_directories(sim_base_node PRIVATE
   ${LIB_DIRS}
   ${DEP_INCLUDES}
   ${MICROCDR_ROOT}/include
-  ${MICROXRCE_CLIENT_ROOT}/../xrce-client/include
+  ${XRCE_CLIENT_INCLUDE}
   ${MICROXRCE_CLIENT_ROOT}/include)
 target_link_libraries(sim_base_node
   ${MICROXRCE_CLIENT_ROOT}/libmicroxrcedds_client.a
   ${MICROCDR_ROOT}/lib/libmicrocdr.a
   pthread)
+
+install(TARGETS sim_base_node RUNTIME DESTINATION bin)

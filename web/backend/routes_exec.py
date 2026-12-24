@@ -93,7 +93,7 @@ async def api_agent_exec(request: Request):
     ctrl = get_controller(params)
     port = ctrl.get("serial_port", "/dev/ttyUSB0")
     baud = ctrl.get("baudrate", 1500000)
-    default = f"ros2 run micro_ros_agent micro_ros_agent serial --dev {port} -b {baud}"
+    default = f"MicroXRCEAgent serial --dev {port} -b {baud}"
     command = resolve_command(data, default=default)
 
     if agent_runner.is_busy():
