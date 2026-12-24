@@ -31,9 +31,9 @@ def test_the_mirror_is_used_first(prebuilt_dir, monkeypatch):
         urls.append(url)
         return _SimResp(_tarball("aaaaaaa" if url.startswith("http://lan") else "bbbbbbb"))
     monkeypatch.setattr(fetch_prebuilt.urllib.request, "urlopen", opener)
-    out = fetch_prebuilt.fetch("esp32-jazzy", version="rc-20261012.2")
+    out = fetch_prebuilt.fetch("esp32", version="rc-20261012.2")
     assert _commit(out) == "aaaaaaa"
-    assert urls == ["http://lan:8099/rc-20261012.2/linorobot2-firmware-esp32-jazzy.tar.gz"]
+    assert urls == ["http://lan:8099/rc-20261012.2/linorobot2-firmware-esp32.tar.gz"]
 
 
 def test_a_mirror_that_fails_falls_through_to_github(prebuilt_dir, monkeypatch, capsys):
@@ -48,7 +48,7 @@ def test_a_mirror_that_fails_falls_through_to_github(prebuilt_dir, monkeypatch, 
             raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
         return _SimResp(_tarball("ccccccc"))
     monkeypatch.setattr(fetch_prebuilt.urllib.request, "urlopen", opener)
-    out = fetch_prebuilt.fetch("esp32-jazzy", version="rc-20261012.2")
+    out = fetch_prebuilt.fetch("esp32", version="rc-20261012.2")
     assert _commit(out) == "ccccccc"
     assert [u.split("/")[2] for u in urls] == ["down:8099", "lan:8099", "github.com"]
     assert "trying the next source" in capsys.readouterr().out
@@ -59,5 +59,5 @@ def test_no_mirror_set_goes_straight_to_github(prebuilt_dir, monkeypatch):
     urls = []
     monkeypatch.setattr(fetch_prebuilt.urllib.request, "urlopen",
                         lambda url, *a, **k: urls.append(url) or _SimResp(_tarball("ddddddd")))
-    fetch_prebuilt.fetch("esp32-jazzy", version="rc-20261012.2")
+    fetch_prebuilt.fetch("esp32", version="rc-20261012.2")
     assert len(urls) == 1 and urls[0].startswith(GH)

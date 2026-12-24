@@ -53,26 +53,23 @@ def test_no_board_is_built_from_another_boards_env():
 
 
 def test_profile_for_env_never_merges_a_variant_into_another():
-    assert fetch_prebuilt.profile_for_env("pico") == "pico-jazzy"
-    assert fetch_prebuilt.profile_for_env("picow") == "picow-jazzy"
-    assert fetch_prebuilt.profile_for_env("pico2") == "pico2-jazzy"
-    assert fetch_prebuilt.profile_for_env("pico2w") == "pico2w-jazzy"
-    # ...and the distro-suffixed envs keep their own variant too.
-    assert fetch_prebuilt.profile_for_env("picow_lyrical") == "picow-lyrical"
-    assert fetch_prebuilt.profile_for_env("pico2w_rolling") == "pico2w-rolling"
+    assert fetch_prebuilt.profile_for_env("pico") == "pico"
+    assert fetch_prebuilt.profile_for_env("picow") == "picow"
+    assert fetch_prebuilt.profile_for_env("pico2") == "pico2"
+    assert fetch_prebuilt.profile_for_env("pico2w") == "pico2w"
+    # Legacy distro-suffixed envs resolve to the same bare variant.
+    assert fetch_prebuilt.profile_for_env("picow_lyrical") == "picow"
+    assert fetch_prebuilt.profile_for_env("pico2w_rolling") == "pico2w"
 
 
 def test_every_variant_round_trips_env_to_profile_and_back():
     for board in RP2_VARIANTS:
-        for distro in DISTROS:
-            profile = f"{board}-{distro}"
-            env = board if distro == build_prebuilt.DEFAULT_DISTRO else f"{board}_{distro}"
-            assert profile in build_prebuilt.PROFILES, f"{profile} is not a shipped profile"
-            assert fetch_prebuilt.profile_for_env(env) == profile, (
-                f"env {env!r} maps to {fetch_prebuilt.profile_for_env(env)!r}, not {profile!r}")
-            assert fetch_prebuilt.env_for_profile(profile) == env, (
-                f"profile {profile!r} maps back to {fetch_prebuilt.env_for_profile(profile)!r}, "
-                f"not {env!r}")
+        assert board in build_prebuilt.PROFILES, f"{board} is not a shipped profile"
+        assert fetch_prebuilt.profile_for_env(board) == board
+        assert fetch_prebuilt.env_for_profile(board) == board
+        # Legacy spellings land on the same bare profile/env.
+        assert fetch_prebuilt.profile_for_env(f"{board}_lyrical") == board
+        assert fetch_prebuilt.env_for_profile(f"{board}-jazzy") == board
 
 
 def test_the_plain_variants_ship_without_wifi_and_the_w_variants_with_it():
@@ -92,15 +89,13 @@ def test_the_plain_variants_ship_without_wifi_and_the_w_variants_with_it():
             f"[env:{w}] must define HAS_WIFI -- the W board's radio is compiled in")
 
 
-def test_release_and_ci_matrices_carry_all_four_variants():
+def test_release_and_ci_matrices_carry_all_four_variants_once():
     profiles = _matrix("release.yml", "profile")
     envs = _matrix("ci.yml", "env")
     for board in RP2_VARIANTS:
-        for distro in DISTROS:
-            assert f"{board}-{distro}" in profiles, (
-                f"release.yml lacks {board}-{distro}; fetch_prebuilt would 404 on it")
-            env = board if distro == build_prebuilt.DEFAULT_DISTRO else f"{board}_{distro}"
-            assert env in envs, f"ci.yml lacks {env}; a link error would first appear at release"
+        assert board in profiles, f"release.yml lacks {board}; fetch_prebuilt would 404 on it"
+        assert board in envs, f"ci.yml lacks {board}; a link error would first appear at release"
+    assert not any("-" in p for p in profiles) and not any("_" in e for e in envs)
 
 
 def test_no_xrp_env_or_profile_was_introduced():
@@ -109,5 +104,4 @@ def test_no_xrp_env_or_profile_was_introduced():
     ini = open(os.path.join(REPO_ROOT, "firmware", "platformio.ini")).read()
     assert not [e for e in re.findall(r"^\[env:([^\]]+)\]", ini, re.M) if "xrp" in e]
     assert not [p for p in _matrix("release.yml", "profile") if "xrp" in p]
-    assert "pico2w-jazzy" in _matrix("release.yml", "profile")
-    assert "pico2w-lyrical" in _matrix("release.yml", "profile")
+    assert "pico2w" in _matrix("release.yml", "profile")

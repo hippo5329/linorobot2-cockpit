@@ -2,16 +2,16 @@
 """
 fetch_prebuilt.py — download a ready-to-flash firmware image from a release.
 
-    python3 scripts/fetch_prebuilt.py pico2-jazzy        # by release profile
-    python3 scripts/fetch_prebuilt.py pico2-lyrical      # the other distro
-    python3 scripts/fetch_prebuilt.py pico2              # by PlatformIO env; jazzy
-    python3 scripts/fetch_prebuilt.py esp32-jazzy --version 20260918
+    python3 scripts/fetch_prebuilt.py pico2              # by board / release profile
+    python3 scripts/fetch_prebuilt.py pico2_lyrical      # legacy env alias -> pico2
+    python3 scripts/fetch_prebuilt.py pico2-jazzy        # legacy profile -> pico2
+    python3 scripts/fetch_prebuilt.py esp32 --version 20260918
 
-Every profile names its distro. A PlatformIO env still may not -- [env:pico2] is
-pinned to jazzy in platformio.ini -- so an env is accepted here and mapped.
+One distro-independent (native) profile per board. Legacy `<board>-<distro>`
+profiles and `<board>_<distro>` env aliases resolve to the bare board profile.
 
 Profiles are published as release assets named
-`linorobot2-firmware-<profile>.tar.gz`, one per board per ROS 2 distro
+`linorobot2-firmware-<profile>.tar.gz`, one per board
 (scripts/build_prebuilt.py builds them; .github/workflows/release.yml uploads
 them). The archive unpacks into firmware/prebuilt/<profile>/ and every file is
 checked against the sha256 in its manifest.json before the directory is used.
@@ -50,55 +50,59 @@ import urllib.request
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PREBUILT_DIR = os.path.join(REPO_ROOT, "firmware", "prebuilt")
 DEFAULT_REPO = os.environ.get("COCKPIT_RELEASE_REPO", "hippo5329/linorobot2-cockpit")
-DEFAULT_DISTRO = "jazzy"
+DEFAULT_DISTRO = "native"
+LEGACY_DISTROS = ("jazzy", "lyrical", "rolling")
 # Names the release a cached profile came from; absent in caches written before
 # version-aware caching, which are therefore always re-downloaded.
 RELEASE_STAMP = ".release"
 
 
 def profile_for_env(pio_env: str) -> str:
-    """PlatformIO env -> release profile.
+    """PlatformIO env -> release profile (the bare board name).
 
-    `pico2` -> `pico2-jazzy`, `pico2w` -> `pico2w-jazzy`, `pico2_lyrical` ->
-    `pico2-lyrical`. The env names are asymmetric because [env:pico2] is pinned
-    to jazzy in platformio.ini; the profile names are not, because a release
-    asset that does not say which distro it is for is a trap -- the two images
-    are not interchangeable and a board flashed with the wrong one enumerates
-    and then does nothing useful.
-
-    The RP2 family is four profiles, one per silicon-plus-radio: `pico` and
-    `pico2` are the plain boards (no CYW43, built without -D HAS_WIFI) and
-    `picow` / `pico2w` are the W boards. They are NOT merged any more -- a
-    plain Pico must get the plain image and a Pico W the radio image, because
-    the plain one compiles no Wi-Fi / syslog / OTA code at all.
+    Native (Phase 5): one distro-independent profile per board, so
+    `pico2`, `pico2_lyrical` and `pico2_rolling` all map to `pico2`.
+    Legacy `<board>-<distro>` profile names are handled by
+    normalize_profile(), not here.
     """
     env = (pio_env or "").strip()
-    if "_" in env:
-        board, distro = env.split("_", 1)
-        return f"{board}-{distro}"
-    return f"{env}-{DEFAULT_DISTRO}" if env else env
+    if not env:
+        return env
+    for d in LEGACY_DISTROS:
+        if env.endswith(f"_{d}"):
+            return env[: -len(d) - 1]
+    return env
+
+
+def normalize_profile(profile: str) -> str:
+    """Release profile -> bare board profile.
+
+    `pico2-jazzy` / `pico2-lyrical` / `pico2-rolling` -> `pico2`;
+    `unoq-jazzy` -> `unoq`; bare names pass through unchanged.
+    """
+    name = (profile or "").strip()
+    for d in LEGACY_DISTROS:
+        if name.endswith(f"-{d}"):
+            return name[: -len(d) - 1]
+    return name
 
 
 def env_for_profile(profile: str) -> str:
     """Release profile -> the PlatformIO env its image was built from.
 
-    Asks the profile table rather than un-munging the name, because the two
-    stopped matching once: `pico2-jazzy` is the asset users ask for, and the
-    env that builds it is `pico2`. Falls back to the name split when
-    build_prebuilt cannot be imported (it pulls in PlatformIO paths, and this
-    module is used on robots that have none).
+    Bare profiles map to the same-named env; legacy `<board>-<distro>`
+    names map to the bare env too (the distro aliases build the same
+    native binary). Falls back to the name split when build_prebuilt
+    cannot be imported.
     """
     try:
         import build_prebuilt
-        entry = build_prebuilt.PROFILES.get(profile)
+        entry = build_prebuilt.PROFILES.get(normalize_profile(profile))
         if entry:
             return entry[1]
     except Exception:
         pass
-    if "-" in profile:
-        board, distro = profile.split("-", 1)
-        return board if distro == DEFAULT_DISTRO else f"{board}_{distro}"
-    return profile
+    return normalize_profile(profile)
 
 
 def repo_version() -> str:
@@ -111,12 +115,12 @@ def repo_version() -> str:
 
 def build_hint(profile: str) -> str:
     """How to build this profile's image locally. The UNO Q's is Zephyr, not PlatformIO."""
-    if profile == "unoq" or profile.startswith("unoq-"):
+    if normalize_profile(profile) == "unoq":
         # One distro-independent image (native lino_xrce); legacy unoq-<distro>
         # names resolve to the same single build.
         return ("firmware/zephyr/unoq/build.sh <workdir> && "
                 "python3 scripts/package_unoq.py <workdir>/build-fw")
-    return f"python3 scripts/build_prebuilt.py {profile}"
+    return f"python3 scripts/build_prebuilt.py {normalize_profile(profile)}"
 
 
 def asset_name(profile: str) -> str:
@@ -259,6 +263,7 @@ def fetch(profile: str, version: str = None, repo: str = DEFAULT_REPO,
     being clever about it, and the failure it removes -- flashing last week's
     firmware and being told nothing -- costs an afternoon to find.
     """
+    profile = normalize_profile(profile)
     profile_dir = os.path.join(PREBUILT_DIR, profile)
     have_cache = os.path.isfile(os.path.join(profile_dir, "manifest.json"))
 
@@ -400,16 +405,16 @@ def fetch(profile: str, version: str = None, repo: str = DEFAULT_REPO,
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("profile", help="release profile (pico2-jazzy, esp32-lyrical, …) "
-                                    "or PlatformIO env (pico2, pico2_lyrical)")
+    ap.add_argument("profile", help="release profile (pico2, esp32, …) or "
+                                    "PlatformIO env (pico2, pico2_lyrical); legacy "
+                                    "pico2-jazzy / pico2_lyrical resolve to pico2")
     ap.add_argument("--version", default=None, help="release tag (default: the VERSION file; '-dev' means latest)")
     ap.add_argument("--repo", default=DEFAULT_REPO, help=f"GitHub owner/name (default: {DEFAULT_REPO})")
     ap.add_argument("--force", action="store_true", help="re-download even if the profile is present")
     a = ap.parse_args()
-    # A profile always carries its distro after a hyphen; anything without one is
-    # a PlatformIO env and gets mapped. Keying on "_" instead would pass a bare
-    # `pico2` straight through as a profile name, which no longer exists.
-    profile = a.profile if "-" in a.profile else profile_for_env(a.profile)
+    # Legacy `<board>-<distro>` names and `<board>_<distro>` envs both
+    # resolve to the bare board profile; bare names pass through.
+    profile = normalize_profile(a.profile) if "-" in a.profile else profile_for_env(a.profile)
     fetch(profile, a.version, a.repo, a.force)
 
 

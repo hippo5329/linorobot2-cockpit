@@ -72,20 +72,30 @@ def test_the_other_distro_is_never_the_image(prebuilt):
     assert hs.prebuilt_dir_for_env("unoq", "lyrical") is None
 
 
-def test_rp2_profiles_built_from_the_w_env_are_found_by_board(prebuilt):
-    # the release ships pico2-<distro>, built from pico2w (fetch_prebuilt.profile_for_env)
-    profile(prebuilt, "pico2-jazzy", "pico2w", "jazzy", files=("firmware.uf2",))
-    profile(prebuilt, "pico2-lyrical", "pico2w_lyrical", "lyrical", files=("firmware.uf2",))
-    assert os.path.basename(hs.prebuilt_dir_for_env("pico2_lyrical", "lyrical")) == "pico2-lyrical"
-    assert os.path.basename(hs.prebuilt_dir_for_env("pico2", "lyrical")) == "pico2-lyrical"
-    assert os.path.basename(hs.prebuilt_dir_for_env("pico2", "jazzy")) == "pico2-jazzy"
+def test_rp2_native_profile_serves_every_distro(prebuilt):
+    # Phase 5: one native `pico2` profile (built from pico2) serves jazzy,
+    # lyrical and rolling; legacy pico2-<distro> profiles are never picked.
+    profile(prebuilt, "pico2-jazzy", "pico2", "jazzy", files=("firmware.uf2",))
+    profile(prebuilt, "pico2-lyrical", "pico2", "lyrical", files=("firmware.uf2",))
+    profile(prebuilt, "pico2", "pico2", "native", files=("firmware.uf2",))
+    assert os.path.basename(hs.prebuilt_dir_for_env("pico2_lyrical", "lyrical")) == "pico2"
+    assert os.path.basename(hs.prebuilt_dir_for_env("pico2", "lyrical")) == "pico2"
+    assert os.path.basename(hs.prebuilt_dir_for_env("pico2", "jazzy")) == "pico2"
+    assert os.path.basename(hs.prebuilt_dir_for_env("pico2", "rolling")) == "pico2"
 
 
-def test_another_plain_profile_naming_the_env_is_found(prebuilt):
-    # not the release name, but a plain <board>-<distro> profile whose manifest names the env
-    profile(prebuilt, "esp32w-lyrical", "esp32_lyrical", "lyrical", files=("firmware.bin",))
-    assert os.path.basename(hs.prebuilt_dir_for_env("esp32_lyrical", "lyrical")) == "esp32w-lyrical"
-    assert hs.prebuilt_dir_for_env("esp32_lyrical", "jazzy") is None
+def test_a_legacy_distro_profile_alone_is_never_the_image(prebuilt):
+    profile(prebuilt, "pico2-jazzy", "pico2", "jazzy", files=("firmware.uf2",))
+    assert hs.prebuilt_dir_for_env("pico2", "jazzy") is None
+    assert hs.prebuilt_dir_for_env("pico2", "lyrical") is None
+
+
+def test_a_native_profile_naming_the_env_is_found(prebuilt):
+    # A bare profile whose manifest names the (legacy-suffixed) env is found
+    # by board; a distro-stamped manifest is not a native image.
+    profile(prebuilt, "esp32", "esp32_lyrical", "native", files=("firmware.bin",))
+    assert os.path.basename(hs.prebuilt_dir_for_env("esp32_lyrical", "lyrical")) == "esp32"
+    assert os.path.basename(hs.prebuilt_dir_for_env("esp32_lyrical", "jazzy")) == "esp32"
 
 
 def test_the_unoq_is_its_own_family_and_its_artifact_is_the_prebuilt_elf(prebuilt):

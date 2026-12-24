@@ -55,11 +55,12 @@ def test_the_ui_offers_lyrical_first():
         assert first == "lyrical", f"{sel} lists {first} first"
 
 
-def test_the_firmware_naming_is_unchanged():
+def test_the_firmware_naming_is_native_and_bare():
     import fetch_prebuilt
-    assert fetch_prebuilt.profile_for_env("pico2") == "pico2-jazzy"
-    assert fetch_prebuilt.profile_for_env("pico2_lyrical") == "pico2-lyrical"
-    assert fetch_prebuilt.env_for_profile("esp32-jazzy") == "esp32"
+    assert fetch_prebuilt.profile_for_env("pico2") == "pico2"
+    assert fetch_prebuilt.profile_for_env("pico2_lyrical") == "pico2"
+    assert fetch_prebuilt.env_for_profile("esp32") == "esp32"
+    assert fetch_prebuilt.env_for_profile("esp32-jazzy") == "esp32"  # legacy spelling
 
 
 def test_no_reference_design_pins_a_distro():

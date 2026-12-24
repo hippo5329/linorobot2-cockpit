@@ -31,8 +31,8 @@ def _xrp():
 def test_the_xrp_controller_builds_and_downloads_the_pico2w_image():
     env = mcu_identity.pio_env_for("xrp")
     assert env == "pico2w"
-    assert fetch_prebuilt.profile_for_env(env) == "pico2w-jazzy"
-    assert fetch_prebuilt.profile_for_env(env + "_lyrical") == "pico2w-lyrical"
+    assert fetch_prebuilt.profile_for_env(env) == "pico2w"
+    assert fetch_prebuilt.profile_for_env(env + "_lyrical") == "pico2w"
 
 
 def test_there_is_no_xrp_env_or_release_profile():
@@ -45,7 +45,7 @@ def test_there_is_no_xrp_env_or_release_profile():
     assert not [p for p in profiles if "xrp" in p]
     # The XRP runs the Pico 2 W image (its radio and I2C pins travel in the env
     # block), so the W profile -- not the plain pico2 one -- is what it must find.
-    assert "pico2w-jazzy" in profiles and "pico2w-lyrical" in profiles
+    assert "pico2w" in profiles
 
 
 def test_the_xrp_env_block_carries_its_radio_and_i2c1_pins():

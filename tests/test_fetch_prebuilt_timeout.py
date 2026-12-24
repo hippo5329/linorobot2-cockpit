@@ -38,7 +38,7 @@ def test_a_stalled_download_stops_and_the_cache_is_not_served(prebuilt_dir, monk
         raise stall
     monkeypatch.setattr(fetch_prebuilt.urllib.request, "urlopen", slow)
     with pytest.raises(SystemExit) as exc:
-        fetch_prebuilt.fetch("esp32-jazzy")
+        fetch_prebuilt.fetch("esp32")
     msg = str(exc.value)
     assert "DOWNLOAD TIMEOUT" in msg
     assert "build_prebuilt" not in msg and "PlatformIO" not in msg
@@ -54,7 +54,7 @@ def test_a_stalled_release_list_stops_too(prebuilt_dir, monkeypatch):
         raise urllib.error.URLError(socket.timeout("timed out"))
     monkeypatch.setattr(fetch_prebuilt.urllib.request, "urlopen", slow)
     with pytest.raises(SystemExit) as exc:
-        fetch_prebuilt.fetch("esp32-jazzy")
+        fetch_prebuilt.fetch("esp32")
     assert "DOWNLOAD TIMEOUT" in str(exc.value)
 
 
@@ -65,7 +65,7 @@ def test_offline_still_uses_the_cache(prebuilt_dir, monkeypatch, capsys):
     def offline(*a, **k):
         raise urllib.error.URLError(OSError("no route to host"))
     monkeypatch.setattr(fetch_prebuilt.urllib.request, "urlopen", offline)
-    assert fetch_prebuilt.fetch("esp32-jazzy") == str(stale)
+    assert fetch_prebuilt.fetch("esp32") == str(stale)
     assert "using the cached" in capsys.readouterr().out
 
 

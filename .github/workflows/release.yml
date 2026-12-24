@@ -59,17 +59,16 @@ jobs:
         # agent at 50 Hz. tests/test_microros_pools.py guards the pools; the
         # margin is thin enough that a new publisher needs a re-measure.
         #
-        # The RP2 family is four profiles per distro, not two: pico/pico2 are
+        # The RP2 family is four profiles, not two: pico/pico2 are
         # the plain boards (no CYW43, built without -D HAS_WIFI, no Wi-Fi /
         # syslog / OTA code) and picow/pico2w are the W boards. No XRP
-        # profile: the SparkFun XRP Controller runs pico2w-<distro> with an
+        # profile: the SparkFun XRP Controller runs pico2w with an
         # XRP env block (its radio and I2C pins), like any other board.
-        profile: [pico-jazzy, picow-jazzy, pico2-jazzy, pico2w-jazzy,
-                  esp32-jazzy, esp32s3-jazzy,
-                  pico-lyrical, picow-lyrical, pico2-lyrical, pico2w-lyrical,
-                  esp32-lyrical, esp32s3-lyrical,
-                  pico-rolling, picow-rolling, pico2-rolling, pico2w-rolling,
-                  esp32-rolling, esp32s3-rolling]
+        # Phase 5: one distro-independent (native) profile per board.
+        # The 3x distro multiplication is gone; the ROS distro matrix
+        # lives only in the `images` job below (jazzy/lyrical/rolling x
+        # amd64/arm64).
+        profile: [pico, picow, pico2, pico2w, esp32, esp32s3]
     steps:
       - uses: actions/checkout@v4
       # No actions/setup-python. Ubuntu 24.04 already ships the 3.12 we pin, on
@@ -141,18 +140,10 @@ jobs:
         run: |
           export COCKPIT_CONFIG_DIR="$RUNNER_TEMP/cfg"
           python3 scripts/build_prebuilt.py ${{ matrix.profile }} --dist dist
-      # The image must be built for its own distro's /cmd_vel contract, and this
-      # is checked on the BYTES that are about to be attached rather than on the
-      # header that produced them. nav2 1.4 (kilted) flipped TwistPublisher to
-      # TwistStamped, so lyrical drives /cmd_vel stamped and jazzy drives it
-      # plain. The board picks the type at run time, defaulting from the distro
-      # the image was built for (board_microros_distro), which it carries as
-      # the string FW_ROS_DISTRO=<distro>.
-      #
-      # Nothing downstream catches a mismatch. The image links, flashes,
-      # enumerates with the agent and publishes odometry at 50 Hz; it simply never
-      # receives a velocity command. rc-20260919 shipped all three of its lyrical
-      # profiles that way and a full hardware release test passed them.
+      # The image must carry both /cmd_vel types and the native stamp, checked
+      # on the BYTES that are about to be attached. Native (Phase 3/5): the
+      # type is chosen at run time from the env partition, so one image serves
+      # every distro; a distro-stamped or single-type image fails here.
       - name: The image must speak this distro's /cmd_vel
         run: |
           set -euo pipefail
@@ -166,13 +157,12 @@ jobs:
             [ -f "$f" ] && { img="$f"; break; }
           done
           test -n "$img" || { echo "::error::no firmware image for ${{ matrix.profile }}"; exit 1; }
-          distro=$(python3 -c "import json;print(json.load(open('firmware/prebuilt/${{ matrix.profile }}/manifest.json'))['ros_distro'])")
           # The same function build_prebuilt.py ran, on the bytes this job attaches:
-          # both types linked, and the image's distro stamp (its /cmd_vel default)
-          # is this profile's. It reassembles a .uf2 first -- `strings` on the
-          # file splits any string that crosses one of its 256-byte payloads.
+          # both DDS types linked, FW_ROS_DISTRO=native. It reassembles a .uf2
+          # first -- `strings` on the file splits any string that crosses one
+          # of its 256-byte payloads.
           python3 -c "import sys; sys.path.insert(0, 'scripts'); import build_prebuilt as b; b.check_cmd_vel_contract(sys.argv[1], sys.argv[2], sys.argv[3])" \
-            "${{ matrix.profile }}" "$img" "$distro"
+            "${{ matrix.profile }}" "$img" "native"
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-${{ matrix.profile }}

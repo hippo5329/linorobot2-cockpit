@@ -25,18 +25,14 @@ build WITHOUT -D HAS_WIFI, so no Wi-Fi / syslog / OTA code is compiled at all
 -- a plain Pico / Pico 2, never a Pico W / Pico 2 W. The XRP Controller is an
 RP2350B with a radio and runs the pico2w image.
 
-Distro, however, is NOT a configuration. board_microros_distro selects the
-precompiled micro_ros library the firmware links against, and a jazzy image will
-not talk to a lyrical agent, so each board ships three times -- and every
-profile says which one it is, rather than the jazzy half being spelled as the
-bare board name:
+Distro is NOT a configuration either (Phase 3/5): the native lino_xrce
+build links both /cmd_vel types and stamps FW_ROS_DISTRO=native, with the
+type chosen at run time from the env partition's stamped_cmd_vel. One
+distro-independent profile per board -- no jazzy/lyrical/rolling
+multiplication:
 
-    pico-jazzy    picow-jazzy    pico2-jazzy    pico2w-jazzy
-    esp32-jazzy   esp32s3-jazzy
-    pico-lyrical  picow-lyrical  pico2-lyrical  pico2w-lyrical
-    esp32-lyrical esp32s3-lyrical
-    pico-rolling  picow-rolling  pico2-rolling  pico2w-rolling
-    esp32-rolling esp32s3-rolling
+    pico    picow    pico2    pico2w
+    esp32   esp32s3
 
 Simulation mode throughout: the firmware simulates the IMU, magnetometer and wheels,
 so a bare board with nothing wired to it still produces odometry and, where the
@@ -106,29 +102,21 @@ BOARDS = {
     "esp32s3": ("esp32s3", "esp32s3", "ESP32-S3, native USB CDC, serial or udp4"),
 }
 
-# The distro the BARE env names in firmware/platformio.ini are pinned to; the
-# others get an explicit `<env>_<distro>` env there. That asymmetry is a
-# PlatformIO detail and it used to leak out here, where the jazzy images were
-# published under the bare board name and only the lyrical ones were suffixed --
-# so `pico2` and `pico2-lyrical` sat side by side in a release and only one of
-# them said what it was. Every profile now carries its distro.
-DEFAULT_DISTRO = "jazzy"
-DISTROS = ("jazzy", "lyrical", "rolling")
+# One distro-independent (native) profile per board. The legacy
+# `<board>-<distro>` names and `<board>_<distro>` env aliases still resolve
+# to the bare profile in fetch_prebuilt.py, but nothing ships them.
+DEFAULT_DISTRO = "native"
+DISTROS = ("native",)
 
 
 def _profiles():
     """profile -> (config stem, pio env, distro, description).
 
-    The profile name always ends in `-<distro>`; the PlatformIO env still does
-    not, because [env:pico2] is pinned to jazzy in platformio.ini and renaming it
-    would mean re-pointing every reference config's `pio_env`.
+    The profile name IS the board name; the distro is always "native"
+    (FW_ROS_DISTRO=native, /cmd_vel type from the env partition at run time).
     """
-    out = {}
-    for distro in DISTROS:
-        for board, (stem, env, desc) in BOARDS.items():
-            pio_env = env if distro == DEFAULT_DISTRO else f"{env}_{distro}"
-            out[f"{board}-{distro}"] = (stem, pio_env, distro, f"{desc} [{distro}]")
-    return out
+    return {board: (stem, env, "native", f"{desc} [native]")
+            for board, (stem, env, desc) in BOARDS.items()}
 
 
 PROFILES = _profiles()
@@ -227,9 +215,9 @@ def header_cmd(mcu, distro):
     design is a robot someone can own, not a build input; every robot fact now
     arrives through the env partition at flash time.
 
-    A function rather than three lines inline, because the --distro argument is
-    the entire /cmd_vel contract of the image and nothing downstream can detect
-    it being wrong. gen_firmware_header.py resolves `stamped_cmd_vel: auto` --
+    A function rather than three lines inline, because the --distro argument
+    names the image's contract and nothing downstream can detect it being wrong.
+    Native images pass --distro native; gen_firmware_header.py resolves `stamped_cmd_vel: auto` --
     which is what EVERY robot config says -- from this flag alone, falling
     back to $ROS_DISTRO; the release runner that builds these images is a bare
     ubuntu with pip platformio and no ROS, so that fallback is the empty string.
@@ -292,22 +280,17 @@ def image_words(path):
 def check_cmd_vel_contract(profile, img, distro):
     """The /cmd_vel contract, checked on the ARTIFACT before it is published.
 
-    A board subscribing the wrong type enumerates, publishes odometry and never
-    moves: nav2 on jazzy publishes plain Twist, from kilted on TwistStamped, and
-    a mismatch delivers nothing, silently on both sides. It happened -- a
-    pico2-jazzy image went onto the bench stamped, and the Nav2 goal test
-    reported "494 cmd_vel msgs, base moved 0.002 m".
-
-    Since 2026-09-25 the type is a run-time choice (env `stamped_cmd_vel`), so
-    every image links BOTH, and its default comes from the distro the image was
-    built for. So the artifact must carry both types, and its distro stamp
-    (main.cpp `fw_distro_tag`) must be this profile's -- that stamp alone decides
-    which of the two a board with no override subscribes. A bare distro name
-    cannot stand in for the stamp: the firmware compares against "jazzy", so
-    every image contains it. release.yml calls this same function.
+    Native (Phase 3/5): every image links BOTH /cmd_vel types under their
+    DDS type names (lino_xrce_session.h LINO_DDS_TWIST /
+    LINO_DDS_TWIST_STAMPED) and is stamped FW_ROS_DISTRO=native; the type a
+    board subscribes is chosen at run time from the env partition's
+    `stamped_cmd_vel`, so one image serves jazzy, lyrical and rolling.
+    A distro-stamped image (FW_ROS_DISTRO=jazzy/lyrical/rolling) or a
+    missing type fails here, before it can be published.
     """
     words = image_words(img)
-    missing = [t for t in ("geometry_msgs/msg/Twist", "geometry_msgs/msg/TwistStamped")
+    missing = [t for t in ("geometry_msgs::msg::dds_::Twist_",
+                           "geometry_msgs::msg::dds_::TwistStamped_")
                if t not in words]
     if missing:
         raise SystemExit(
@@ -315,14 +298,12 @@ def check_cmd_vel_contract(profile, img, distro):
             f"/cmd_vel is chosen at run time, so every image needs both; "
             f"a board told to use the missing one would never move.")
     stamps = sorted(w for w in words if w.startswith("FW_ROS_DISTRO="))
-    if stamps != [f"FW_ROS_DISTRO={distro}"]:
+    if stamps != ["FW_ROS_DISTRO=native"]:
         raise SystemExit(
-            f"{profile}: built for {distro}, but the image is stamped "
-            f"{stamps or 'with no distro'}. Its /cmd_vel default follows "
-            f"that stamp, so nav2 on {distro} would publish a type the "
-            f"board does not subscribe, and nothing would be delivered.")
-    print(f"  /cmd_vel contract ok ({distro}: both types linked, default "
-          f"{'TwistStamped' if distro not in ('humble', 'iron', 'jazzy') else 'Twist'})",
+            f"{profile}: built as a distro-independent image, but the image is stamped "
+            f"{stamps or 'with no distro'}. Its /cmd_vel default follows that stamp, "
+            f"so a distro-stamped image would not serve every distro.")
+    print(f"  /cmd_vel contract ok (native: both types linked, run-time stamped_cmd_vel)",
           flush=True)
 
 

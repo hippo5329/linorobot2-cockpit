@@ -75,4 +75,5 @@ def test_a_missing_unoq_archive_points_at_the_zephyr_build_not_platformio():
     import fetch_prebuilt
     assert "firmware/zephyr/unoq/build.sh" in fetch_prebuilt.build_hint("unoq")
     assert "MICROROS_DISTRO" not in fetch_prebuilt.build_hint("unoq")
-    assert fetch_prebuilt.build_hint("pico2-jazzy") == "python3 scripts/build_prebuilt.py pico2-jazzy"
+    assert fetch_prebuilt.build_hint("pico2") == "python3 scripts/build_prebuilt.py pico2"
+    assert fetch_prebuilt.build_hint("pico2-jazzy") == "python3 scripts/build_prebuilt.py pico2"

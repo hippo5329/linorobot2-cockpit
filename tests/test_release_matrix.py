@@ -1,22 +1,16 @@
 """The release matrix must build every prebuilt profile, and CI must build every one's env.
 
-scripts/build_prebuilt.py derives PROFILES from BOARDS x DISTROS, and a release
-attaches one tarball per profile; scripts/fetch_prebuilt.py then downloads by
-profile name and fails hard when the asset is absent. So a profile that exists
-in build_prebuilt.py but not in the release matrix is not a missing nicety -- it
-is a `--prebuilt esp32-lyrical` that 404s for every user, with nothing upstream
-having gone red.
-
-That is not hypothetical. esp32-lyrical was dropped from both matrices while it
-did not fit the classic ESP32's DRAM, and stayed listed in build_prebuilt.py's
-profile table and firmware/prebuilt/README.md the whole time. The drift was
-invisible because nothing compared the two.
+Phase 5: one distro-independent (native) profile per board -- PROFILES is
+BOARDS x {"native"}, not BOARDS x three distros. A release attaches one
+tarball per profile; scripts/fetch_prebuilt.py downloads by profile name
+and fails hard when the asset is absent. So a profile that exists in
+build_prebuilt.py but not in the release matrix is a 404 for every user,
+with nothing upstream having gone red.
 
 The CI check is one-directional: CI builds every env behind a shipped
-profile, plus the per-distro aliases, so it must be a superset of what
-ships, not an equal. (The Wi-Fi-only variants of the W boards were
-dropped: ROS runs over USB serial on them, Wi-Fi is kept for OTA and
-syslog only.)
+profile, so it must be a superset of what ships, not an equal. (The
+Wi-Fi-only variants of the W boards were dropped: ROS runs over USB
+serial on them, Wi-Fi is kept for OTA and syslog only.)
 """
 import os
 import re
@@ -62,40 +56,34 @@ def test_ci_builds_the_pio_env_behind_every_shipped_profile():
             f"error in it would first appear during a release rather than on the pull request.")
 
 
-def test_esp32_lyrical_is_in_both_matrices():
-    """The tightest env in the tree: 116308 bytes of a 124580-byte dram0_0_seg. It is
-    here by name because it is the one that was removed once already, and because it
-    is the only env where an added publisher or global turns a build red rather than
-    merely larger."""
-    assert "esp32-lyrical" in _matrix_list("release.yml", "profile")
-    assert "esp32_lyrical" in _matrix_list("ci.yml", "env")
+def test_every_board_is_in_both_matrices_once():
+    """Phase 5: each board ships once, as a bare native profile -- no
+    esp32-jazzy / esp32-lyrical / esp32-rolling multiplication."""
+    import build_prebuilt
+    for board in build_prebuilt.BOARDS:
+        assert board in _matrix_list("release.yml", "profile")
+        assert board in _matrix_list("ci.yml", "env")
+    assert not any("-" in p for p in _matrix_list("release.yml", "profile"))
+    assert not any("_" in e for e in _matrix_list("ci.yml", "env"))
 
 
-def test_every_profile_names_its_distro():
-    """`pico2-jazzy`, never a bare `pico2`.
+def test_every_profile_is_a_bare_board_stamped_native():
+    """Phase 5: `pico2`, never `pico2-jazzy` / `pico2-lyrical`.
 
-    The two images for one board are not interchangeable: board_microros_distro
-    picks the precompiled micro-ROS library the firmware links against, and a
-    jazzy image will not talk to a lyrical agent. A release that publishes
-    `pico2` beside `pico2-lyrical` invites exactly one reading of the first --
-    "the normal one" -- and it is the reading that gets a board flashed with an
-    image that enumerates over USB and then does nothing useful.
-
-    The PlatformIO envs stay asymmetric ([env:pico2] is pinned to jazzy in
-    platformio.ini), which is a build-system detail; it used to leak into the
-    published artifact names, and that is what this pins shut.
+    The native lino_xrce image links both /cmd_vel types and stamps
+    FW_ROS_DISTRO=native, with the type chosen at run time from the env
+    partition -- so one bare profile serves every distro, and a distro
+    suffix would only re-multiply the matrix for identical bytes.
     """
     import build_prebuilt
     for profile, (_stem, _env, distro, _desc) in build_prebuilt.PROFILES.items():
-        assert profile.endswith(f"-{distro}"), (
-            f"profile {profile!r} is built for {distro} but does not say so in its name")
-        assert profile.count("-") >= 1, f"profile {profile!r} carries no distro suffix"
+        assert distro == "native", f"profile {profile!r} is stamped {distro!r}, not native"
+        assert "-" not in profile, f"profile {profile!r} carries a distro suffix"
 
 
 def test_an_env_resolves_to_the_profile_that_ships_it():
-    """fetch_prebuilt maps both spellings, so `fetch_prebuilt.py pico2` still works
-    and lands on pico2-jazzy rather than 404ing on an asset name that no longer
-    exists."""
+    """fetch_prebuilt maps every spelling -- bare env, legacy `<board>_<distro>`
+    env, legacy `<board>-<distro>` profile -- to the one bare native profile."""
     import build_prebuilt
     import fetch_prebuilt
     for profile, (_stem, env, _distro, _desc) in build_prebuilt.PROFILES.items():

@@ -463,7 +463,7 @@ COPY --from=xrce-agent /usr/local/bin/MicroXRCEAgent /usr/local/bin/MicroXRCEAge
 COPY --from=xrce-agent /usr/local/lib /usr/local/lib
 # Fast-DDS links the system libfoonathan-memory (apt in the agent stage),
 # which lives outside /usr/local -- carry the runtime .so along.
-COPY --from=xrce-agent /usr/lib/x86_64-linux-gnu/libfoonathan_memory.so* /usr/lib/x86_64-linux-gnu/
+COPY --from=xrce-agent /usr/lib/*-linux-gnu/libfoonathan_memory.so* /usr/local/lib/
 COPY --from=hostfw /opt/sim_base_node /opt/sim_base_node
 RUN ldconfig && MicroXRCEAgent --help | head -3 && test -x /opt/sim_base_node/bin/sim_base_node
 # Orbbec's Astra Pro driver (stage astra), at the path it was built at.

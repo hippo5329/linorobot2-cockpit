@@ -586,11 +586,12 @@ def esp32_flash_plan(build_dir: str, chip: str = "esp32") -> List[Tuple[str, str
     return plan
 
 
-# A release profile is `<board>-<distro>` (build_prebuilt.py, package_unoq.py). Anything
-# longer -- unoq-jazzy-bno, pico2-jazzy-diag, a `.rel` copy -- is a variant someone built
-# for a purpose of their own, and is never the image a plain Flash picks.
+# Phase 5: one distro-independent (native) profile per board, named by the
+# bare board (pico2, esp32, unoq, ...). Legacy `<board>-<distro>` profiles
+# (unoq-jazzy-bno, pico2-jazzy-diag, a `.rel` copy) are variants someone built
+# for a purpose of their own, and are never the image a plain Flash picks.
 PREBUILT_DISTROS = ("jazzy", "lyrical", "rolling")
-_PLAIN_PROFILE_RE = re.compile(r"^[a-z0-9]+-(%s)$" % "|".join(PREBUILT_DISTROS))
+_PLAIN_PROFILE_RE = re.compile(r"^[a-z0-9]+$")
 
 
 def distro_of_env(env: str) -> str:
@@ -599,6 +600,14 @@ def distro_of_env(env: str) -> str:
         if (env or "").endswith(f"_{d}"):
             return d
     return "jazzy"
+
+
+def _base_env(env: str) -> str:
+    """Strip a legacy `<board>_<distro>` suffix: pico2_lyrical -> pico2."""
+    for d in PREBUILT_DISTROS:
+        if (env or "").endswith(f"_{d}"):
+            return env[: -len(d) - 1]
+    return env or ""
 
 
 def _read_manifest(profile_dir: str) -> Optional[Dict[str, Any]]:
@@ -612,59 +621,27 @@ def _read_manifest(profile_dir: str) -> Optional[Dict[str, Any]]:
 
 
 def prebuilt_dir_for_env(env: str, distro: Optional[str] = None) -> Optional[str]:
-    """firmware/prebuilt/<profile> holding this env's image for this ROS 2 distro.
+    """firmware/prebuilt/<board> holding this env's native image.
 
-    The distro decides as much as the board: micro-ROS is fixed at link time, and a jazzy
-    image never holds a session with a lyrical agent. This took the FIRST profile, in
-    alphabetical order, whose manifest named the env -- and the UNO Q's two profiles both
-    say `pio_env: unoq`, so a lyrical robot was flashed unoq-jazzy (walkthrough,
-    2026-10-16); a variant such as unoq-jazzy-bno sorted in front of the release image too.
-
-    The release profile's own name first (fetch_prebuilt.profile_for_env, the name the
-    fetcher writes), then any other plain `<board>-<distro>` profile whose manifest names
-    this env; the manifest's `ros_distro` must be the distro either way.
+    Phase 5: every board (including the UNO Q) ships ONE distro-independent
+    image stamped ros_distro=native; the /cmd_vel type is chosen at run time
+    from the env block, so the requested distro never selects a different
+    profile. Legacy `<board>-<distro>` profiles are not picked.
     """
     if not os.path.isdir(PREBUILT_ROOT):
         return None
-    # The UNO Q has one distro-independent image (native lino_xrce): the
-    # `unoq` profile serves every distro, chosen at run time by the env
-    # block's stamped_cmd_vel. Legacy unoq-<distro> profiles are not picked.
-    if family_for_env(env) == "unoq":
-        d = os.path.join(PREBUILT_ROOT, "unoq")
-        m = _read_manifest(d)
-        if m and m.get("pio_env") == "unoq" and m.get("ros_distro") in ("native", distro or distro_of_env(env)):
-            return d
-        return None
-    distro = distro or distro_of_env(env)
-    target = env
-    try:
-        target = mcu_identity.env_for_distro(env, distro)
-    except ValueError:
-        pass
-    want_envs = {env, target}
-
-    def speaks(m: Optional[Dict[str, Any]], name: str) -> bool:
-        if not m:
-            return False
-        # a manifest from before ros_distro was recorded: its name says it
-        return (m.get("ros_distro") or name.rsplit("-", 1)[-1]) == distro
-
+    base = _base_env(env)
     try:
         import fetch_prebuilt
-        canonical = fetch_prebuilt.profile_for_env(target)
+        canonical = fetch_prebuilt.profile_for_env(base)
     except Exception:
-        canonical = None
-    if canonical and _PLAIN_PROFILE_RE.match(canonical):
-        d = os.path.join(PREBUILT_ROOT, canonical)
-        if speaks(_read_manifest(d), canonical):
-            return d
-    for name in sorted(os.listdir(PREBUILT_ROOT)):
-        if not _PLAIN_PROFILE_RE.match(name) or not name.endswith(f"-{distro}"):
-            continue
-        d = os.path.join(PREBUILT_ROOT, name)
-        m = _read_manifest(d)
-        if m and m.get("pio_env") in want_envs and speaks(m, name):
-            return d
+        canonical = base
+    if not canonical or not _PLAIN_PROFILE_RE.match(canonical):
+        return None
+    d = os.path.join(PREBUILT_ROOT, canonical)
+    m = _read_manifest(d)
+    if m and m.get("pio_env") in (env, base) and m.get("ros_distro") in ("native", distro or distro_of_env(env)):
+        return d
     return None
 
 
