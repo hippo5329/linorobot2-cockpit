@@ -224,3 +224,44 @@ def test_the_pipeline_and_the_flasher_carry_the_mode_to_the_env():
     assert "sensors=sensors_for_mode(args.mode)" in pipe
     flash = open(os.path.join(REPO_ROOT, "scripts", "flash_mcu.py")).read()
     assert 'cmd += ["--sensors", sensors]' in flash
+
+
+def _auto_params():
+    return {"kinematics": {"stamped_cmd_vel": "auto"}}
+
+
+def test_stamped_cmd_vel_auto_resolves_from_ros_distro(monkeypatch):
+    # Single distro-independent xrce-native firmware: `auto` must resolve
+    # from ROS_DISTRO, not from a distro baked into the image.
+    for distro, expected in (
+        ("jazzy", "0"), ("humble", "0"), ("iron", "0"),
+        ("lyrical", "1"), ("rolling", "1"), ("kilted", "1"),
+    ):
+        monkeypatch.setenv("ROS_DISTRO", distro)
+        assert mcu_env.hardware_env(_auto_params())["stamped_cmd_vel"] == expected, distro
+    # Case/whitespace-insensitive, like the rest of the env parsing.
+    monkeypatch.setenv("ROS_DISTRO", "  Lyrical ")
+    assert mcu_env.hardware_env(_auto_params())["stamped_cmd_vel"] == "1"
+
+
+def test_stamped_cmd_vel_auto_omitted_when_ros_distro_unset_or_unknown(monkeypatch):
+    monkeypatch.delenv("ROS_DISTRO", raising=False)
+    assert "stamped_cmd_vel" not in mcu_env.hardware_env(_auto_params())
+    monkeypatch.setenv("ROS_DISTRO", "noetic")
+    assert "stamped_cmd_vel" not in mcu_env.hardware_env(_auto_params())
+    monkeypatch.setenv("ROS_DISTRO", "")
+    assert "stamped_cmd_vel" not in mcu_env.hardware_env(_auto_params())
+
+
+def test_stamped_cmd_vel_explicit_yaml_overrides_auto(monkeypatch):
+    # Explicit true/false/1/0/yes/no in YAML wins over ROS_DISTRO.
+    monkeypatch.setenv("ROS_DISTRO", "jazzy")
+    assert mcu_env.hardware_env({"kinematics": {"stamped_cmd_vel": True}})["stamped_cmd_vel"] == "1"
+    assert mcu_env.hardware_env({"kinematics": {"stamped_cmd_vel": "yes"}})["stamped_cmd_vel"] == "1"
+    monkeypatch.setenv("ROS_DISTRO", "lyrical")
+    assert mcu_env.hardware_env({"kinematics": {"stamped_cmd_vel": False}})["stamped_cmd_vel"] == "0"
+    assert mcu_env.hardware_env({"kinematics": {"stamped_cmd_vel": "0"}})["stamped_cmd_vel"] == "0"
+    # base_controller spelling takes precedence over kinematics, as before.
+    params = {"base_controller": {"stamped_cmd_vel": "false"},
+              "kinematics": {"stamped_cmd_vel": "auto"}}
+    assert mcu_env.hardware_env(params)["stamped_cmd_vel"] == "0"
