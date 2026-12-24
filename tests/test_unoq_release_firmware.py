@@ -1,9 +1,9 @@
-"""The Arduino UNO Q firmware ships in the release, one image per distro, checked like the rest.
+"""The Arduino UNO Q firmware ships in the release, one distro-independent image.
 
 Its STM32U585 image is built with Zephyr, not PlatformIO, so build_prebuilt.py never made
-it; scripts/package_unoq.py gives it the same archive and manifest shape, after the same
-/cmd_vel contract check on its bytes. A lyrical UNO Q image once carried a fixed "jazzy"
-stamp, subscribed Twist, and never moved under lyrical's Nav2.
+it; scripts/package_unoq.py gives it the same archive and manifest shape, after the
+/cmd_vel contract check on its bytes. One native image links both /cmd_vel types and
+is stamped FW_ROS_DISTRO=native; the type is chosen at run time from the env block.
 """
 import json
 import os
@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import package_unoq  # noqa: E402
 import build_prebuilt  # noqa: E402
 
-BOTH = b"\0geometry_msgs/msg/Twist\0geometry_msgs/msg/TwistStamped\0"
+BOTH = b"\0geometry_msgs::msg::dds_::Twist_\0geometry_msgs::msg::dds_::TwistStamped_\0"
 
 
 def _build(tmp_path, stamp):
@@ -39,31 +39,31 @@ def prebuilt(tmp_path, monkeypatch):
     return d
 
 
-@pytest.mark.parametrize("distro", ["jazzy", "lyrical", "rolling"])
-def test_a_matching_image_is_packaged_like_the_other_profiles(tmp_path, prebuilt, distro):
-    m = package_unoq.package(_build(tmp_path, distro), distro, dist=str(tmp_path / "dist"))
-    assert m["profile"] == f"unoq-{distro}" and m["ros_distro"] == distro
+def test_a_native_image_is_packaged_like_the_other_profiles(tmp_path, prebuilt):
+    m = package_unoq.package(_build(tmp_path, "native"), dist=str(tmp_path / "dist"))
+    assert m["profile"] == "unoq" and m["ros_distro"] == "native"
     assert m["env_partition"]["offset"] == "0x081FE000"
     assert {f["name"] for f in m["files"]} == {"firmware.bin", "firmware.elf"}
     assert all(len(f["sha256"]) == 64 for f in m["files"])
-    with tarfile.open(tmp_path / "dist" / f"linorobot2-firmware-unoq-{distro}.tar.gz") as t:
+    with tarfile.open(tmp_path / "dist" / "linorobot2-firmware-unoq.tar.gz") as t:
         assert sorted(t.getnames()) == ["firmware.bin", "firmware.elf", "manifest.json"]
-        assert json.load(t.extractfile("manifest.json"))["profile"] == f"unoq-{distro}"
+        assert json.load(t.extractfile("manifest.json"))["profile"] == "unoq"
 
 
-def test_an_image_stamped_for_the_other_distro_is_refused(tmp_path, prebuilt):
+def test_a_distro_stamped_image_is_refused(tmp_path, prebuilt):
     with pytest.raises(SystemExit) as e:
-        package_unoq.package(_build(tmp_path, "jazzy"), "lyrical")
+        package_unoq.package(_build(tmp_path, "jazzy"))
     assert "FW_ROS_DISTRO=jazzy" in str(e.value)
-    assert not (prebuilt / "unoq-lyrical").exists()
+    assert not (prebuilt / "unoq").exists()
 
 
-def test_the_release_builds_both_distros_and_publishes_only_after_them():
+def test_the_release_builds_one_unoq_image_and_publishes_only_after_it():
     wf = yaml.safe_load(open(os.path.join(ROOT, ".github", "workflows", "release.yml")))
     job = wf["jobs"]["firmware-unoq"]
-    assert sorted(job["strategy"]["matrix"]["distro"]) == ["jazzy", "lyrical", "rolling"]
+    assert "strategy" not in job  # no per-distro matrix
     steps = " ".join(str(s.get("run", "")) for s in job["steps"])
-    assert "firmware/zephyr/unoq/build.sh" in steps and "MICROROS_DISTRO=${{ matrix.distro }}" in steps
+    assert "firmware/zephyr/unoq/build.sh" in steps
+    assert "MICROROS_DISTRO" not in steps
     assert "scripts/package_unoq.py" in steps
     pub = wf["jobs"]["publish-firmware"]
     assert "firmware-unoq" in pub["needs"]
@@ -73,6 +73,6 @@ def test_the_release_builds_both_distros_and_publishes_only_after_them():
 
 def test_a_missing_unoq_archive_points_at_the_zephyr_build_not_platformio():
     import fetch_prebuilt
-    assert "firmware/zephyr/unoq/build.sh" in fetch_prebuilt.build_hint("unoq-lyrical")
-    assert "MICROROS_DISTRO=lyrical" in fetch_prebuilt.build_hint("unoq-lyrical")
+    assert "firmware/zephyr/unoq/build.sh" in fetch_prebuilt.build_hint("unoq")
+    assert "MICROROS_DISTRO" not in fetch_prebuilt.build_hint("unoq")
     assert fetch_prebuilt.build_hint("pico2-jazzy") == "python3 scripts/build_prebuilt.py pico2-jazzy"

@@ -14,7 +14,10 @@
 #include "micro_ros_utilities/string_utilities.h"
 #include "lino_xrce_session.h"
 #include "mcu_env.h"
-#if !defined(LINO_HOST)
+#if defined(LINO_ZEPHYR)
+#include "lino_xrce_zephyr_transport.h"
+#include <Arduino.h>
+#elif !defined(LINO_HOST)
 #include "lino_xrce_transport.h"
 #include <Arduino.h>
 #if defined(ARDUINO_ARCH_RP2040)
@@ -37,6 +40,9 @@ extern "C" int64_t uxr_millis(void)
     return (int64_t)(time_us_64() / 1000);
 #elif defined(ESP32)
     return (int64_t)(esp_timer_get_time() / 1000);
+#elif defined(LINO_ZEPHYR)
+    /* Zephyr shim: millis() is _lino_zephyr_now_us() / 1000 (k_uptime). */
+    return (int64_t)millis();
 #else
     return (int64_t)millis();
 #endif
@@ -47,6 +53,8 @@ extern "C" int64_t uxr_nanos(void)
     return (int64_t)time_us_64() * 1000;
 #elif defined(ESP32)
     return (int64_t)esp_timer_get_time() * 1000;
+#elif defined(LINO_ZEPHYR)
+    return (int64_t)micros() * 1000;
 #else
     return (int64_t)micros() * 1000;
 #endif
@@ -64,7 +72,9 @@ int g_domain_id = 0;
 char g_agent_ip[64] = "127.0.0.1";
 uint16_t g_agent_port = 8888;
 bool g_use_udp = false;
-#if !defined(LINO_HOST)
+#if defined(LINO_ZEPHYR)
+lino_xrce_zephyr_transport_t g_zephyr_ctx;
+#elif !defined(LINO_HOST)
 lino_xrce_arduino_transport_t g_arduino_ctx;
 #if defined(LINO_XRCE_HAVE_WIFI_UDP)
 WiFiUDP g_wifi_udp;
@@ -97,7 +107,17 @@ void on_twist_stamped(void *user, const geometry_msgs__msg__TwistStamped *msg)
  * rmw_uros_ping_agent() can probe before createEntities(). */
 bool install_session_transport(void)
 {
-#if !defined(LINO_HOST)
+#if defined(LINO_ZEPHYR)
+    /* Zephyr: lpuart1 byte stream, framing=true. Baud from the env block
+     * (the same `baud` Serial.begin() used in setup()); serial only -- the
+     * STM32 has no Wi-Fi, so an env asking for udp4 falls back here. */
+    lino_xrce_zephyr_transport_init(&g_zephyr_ctx, envU32("baud", 4000000U));
+    lino_xrce_session_init_with_callbacks(&g_session, g_agent_ip, g_agent_port,
+        (uint16_t)g_domain_id, 0x4C494E4F, true,
+        lino_xrce_zephyr_transport_open, lino_xrce_zephyr_transport_close,
+        lino_xrce_zephyr_transport_write, lino_xrce_zephyr_transport_read,
+        &g_zephyr_ctx);
+#elif !defined(LINO_HOST)
     /* Board: serial (framing=true) or WiFiUDP (framing=false), chosen at
      * boot from the env partition by initUrosTransport(). */
     if (g_use_udp) {

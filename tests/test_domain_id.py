@@ -144,5 +144,5 @@ def test_the_ui_field_reads_and_writes_base_controller_domain_id():
 def test_the_firmware_takes_the_domain_from_the_env_on_both_builds():
     assert 'rcl_init_options_set_domain_id(&init_options, (size_t)envInt("domain_id", 0))' in \
         read("firmware", "src", "main.cpp")
-    assert 'rcl_init_options_set_domain_id(&opts, (size_t)envInt("domain_id", 0))' in \
-        read("firmware", "zephyr", "unoq", "base", "src", "main.cpp")
+    # The UNO Q's Zephyr build compiles firmware/src/main.cpp itself (fw/),
+    # so the same line above is its domain source too.

@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Build a micro-ROS app for the Arduino UNO Q's STM32U585 (Zephyr, experiment).
+# Build the UNO Q firmware for the Arduino UNO Q's STM32U585 (Zephyr, native
+# lino_xrce).
 #
-#   firmware/zephyr/unoq/build.sh [workdir] [app]   default workdir: ./zephyr-work
+#   firmware/zephyr/unoq/build.sh [workdir]   default workdir: ./zephyr-work
 #
-#   app  fw    the linorobot2 firmware itself, unmodified, on a shim (default)
-#        base  the hand-written 2WD base controller (the stepping stone to fw)
-#        app   the module's int32 publisher sample, the link test
+# One distro-independent binary: Micro-XRCE-DDS-Client + Micro-CDR (pinned in
+# firmware/xrce_pins.env) over the lpuart1 CustomTransport, FW_ROS_DISTRO
+# "native". /cmd_vel Twist vs TwistStamped is chosen at run time from the env
+# block's `stamped_cmd_vel`, so the same image serves Jazzy, Lyrical and
+# Rolling -- flash once, rewrite only the env block per distro. No
+# no micro-ROS Zephyr module, no lyrical patcher, no per-distro build.
 #
-#   fw also needs LINO_LIBDEPS=<dir> from firmware/host/fetch_libdeps.py (I2Cdevlib,
-#   SparkFun BNO080): it is fetched with pio, which this build does not carry.
+# fw needs LINO_LIBDEPS=<dir> from firmware/host/fetch_libdeps.py (I2Cdevlib,
+# SparkFun BNO080): it is fetched with pio, which this build does not carry.
 #
 # Everything runs in the Zephyr CI image (it carries SDK 1.0.1). The workdir is mounted
-# as /work, which is the path the module patch and the app CMakeLists name.
+# as /work, which is the path the app CMakeLists name.
 #
 # UNOQ_WORK_VOLUME=<name>: the docker daemon cannot see this filesystem -- a CI job that is
 # itself a container, talking to the host's daemon, where `-v <job path>:/work` mounts an
@@ -22,59 +26,45 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 WORK=$(mkdir -p "${1:-$PWD/zephyr-work}" && cd "${1:-$PWD/zephyr-work}" && pwd)
 IMAGE=zephyrprojectrtos/ci:v0.29.4
 ZEPHYR_REV=v4.4.2                 # first releases with boards/arduino/uno_q
-MODULE_REV=87dbe3a                # micro_ros_zephyr_module, jazzy branch (tested upstream on Zephyr 4.0/4.1 only)
-DISTRO=${MICROROS_DISTRO:-jazzy}  # jazzy | lyrical | rolling: must match the agent's image (fixed at link time)
-case $DISTRO in jazzy|lyrical|rolling) ;; *) echo "MICROROS_DISTRO must be jazzy, lyrical, or rolling" >&2; exit 2;; esac
 
-APP=${2:-fw}
-[ -d "$HERE/$APP" ] || { echo "no app '$APP' in $HERE" >&2; exit 2; }
-SRC="$WORK/unoq_$APP"
+: "${LINO_LIBDEPS:?fw needs LINO_LIBDEPS=<fetch_libdeps.py directory>}"
+SRC="$WORK/unoq_fw"
 rm -rf "$SRC" "$WORK/compat"
-cp -r "$HERE/$APP" "$SRC"
+cp -r "$HERE/fw" "$SRC"
 cp -r "$HERE/compat" "$WORK/compat"
-EXTRA_CMAKE=""
-if [ "$APP" = fw ]; then
-  : "${LINO_LIBDEPS:?fw needs LINO_LIBDEPS=<fetch_libdeps.py directory>}"
-  rm -rf "$WORK/firmware" "$WORK/libdeps"
-  mkdir -p "$WORK/firmware"
-  ( cd "$HERE/../.." && tar -c --exclude=zephyr --exclude=prebuilt --exclude=.pio . ) | tar -x -C "$WORK/firmware"
-  cp -r "$LINO_LIBDEPS" "$WORK/libdeps"
-  python3 "$HERE/../../../scripts/gen_firmware_header.py" --mcu unoq --no-embed-secrets --distro "$DISTRO" \
-      --out "$WORK/unoq_header.h" >/dev/null
-  REV=${FW_GIT_REV:-$(git -C "$HERE" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)}   # from the caller when the tree is a copy
-  EXTRA_CMAKE="-DFIRMWARE_ROOT=/work/firmware -DLINO_HEADER=/work/unoq_header.h -DLINO_LIBDEPS=/work/libdeps -DFW_GIT_REV=$REV -DFW_ROS_DISTRO=$DISTRO ${LINO_EXTRA_CMAKE:-}"
-fi
-# The base controller compiles the Arduino firmware's kinematics and PID as they are.
-if [ "$APP" = base ]; then
-  mkdir -p "$SRC/common"
-  cp -r "$HERE/../../common/lib/kinematics" "$HERE/../../common/lib/pid" "$SRC/common/"
-fi
-if [ ! -d "$WORK/micro_ros_zephyr_module" ]; then
-  git clone -q -b jazzy https://github.com/micro-ROS/micro_ros_zephyr_module.git "$WORK/micro_ros_zephyr_module"
-fi
-( cd "$WORK/micro_ros_zephyr_module" && git checkout -q -- . && git checkout -q "$MODULE_REV" \
-  && git apply "$HERE/patches/micro_ros_zephyr_module-zephyr44-unoq.patch" \
-  && rm -rf modules/libmicroros/micro_ros_src/build modules/libmicroros/micro_ros_src/install modules/libmicroros/micro_ros_src/log \
-  && rm -rf modules/libmicroros/include modules/libmicroros/libmicroros.a )
-# The cloned sources and the dev tools are untracked and survive the checkout. They are
-# reused only after a build that SUCCEEDED for this distro: a failed one leaves
-# micro_ros_dev/install behind, make takes the step as done, and every later build runs
-# on half-built tools (lyrical, 2026-10-05: no ament_cmake_ros).
-LIBUROS="$WORK/micro_ros_zephyr_module/modules/libmicroros"
-if [ "$(cat "$LIBUROS/.lino_built" 2>/dev/null)" != "$DISTRO" ]; then
-  rm -rf "$LIBUROS/micro_ros_src" "$LIBUROS/micro_ros_dev" "$LIBUROS/.lino_distro"
-fi
-rm -f "$LIBUROS/.lino_built"
-PREP=""
-if [ "$DISTRO" = lyrical ] || [ "$DISTRO" = rolling ]; then
-  cp "$HERE/microros_lyrical.py" "$WORK/microros_lyrical.py"
-  PREP="python3 /work/microros_lyrical.py --distro $DISTRO /work/micro_ros_zephyr_module/modules/libmicroros /work/microros_lyrical.py"
-fi
-# ^ include/ too: libmicroros.mk does `cp -R install/include include`, which copies INTO an
-#   existing include/ (as include/include) and leaves the previous build's headers in force.
-#   With the MTU changed that is a layout mismatch -- uxrCustomTransport embeds an MTU-sized
-#   buffer -- and the transport's args pointer is read from the wrong offset (a bus fault at
-#   the first ping, 2026-10-05).
+rm -rf "$WORK/firmware" "$WORK/libdeps"
+mkdir -p "$WORK/firmware"
+( cd "$HERE/../.." && tar -c --exclude=zephyr --exclude=prebuilt --exclude=.pio . ) | tar -x -C "$WORK/firmware"
+cp -r "$LINO_LIBDEPS" "$WORK/libdeps"
+# The header's fallback layer only: the env block (written at flash time)
+# carries the robot, and `stamped_cmd_vel: auto` in it is resolved by the
+# flasher from the run's distro, not by this build.
+python3 "$HERE/../../../scripts/gen_firmware_header.py" --mcu unoq --no-embed-secrets \
+    --out "$WORK/unoq_header.h" >/dev/null
+REV=${FW_GIT_REV:-$(git -C "$HERE" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)}   # from the caller when the tree is a copy
+EXTRA_CMAKE="-DFIRMWARE_ROOT=/work/firmware -DLINO_HEADER=/work/unoq_header.h -DLINO_LIBDEPS=/work/libdeps -DFW_GIT_REV=$REV ${LINO_EXTRA_CMAKE:-}"
+
+# Pinned eProsima sources (firmware/xrce_pins.env is the single source of
+# truth; the same pins firmware/common/xrce_native.py uses for PlatformIO).
+# Reuse a checkout only when its HEAD is the pinned SHA.
+fetch_pinned() {  # <repo> <ref> <dest>
+  if [ -d "$3/.git" ] && git -C "$3" rev-parse HEAD 2>/dev/null | grep -q "^$2"; then
+    return 0
+  fi
+  rm -rf "$3"
+  git clone -q "$1" "$3"
+  git -C "$3" checkout -q "$2"
+}
+PINS="$HERE/../../../firmware/xrce_pins.env"
+UXRCE_REPO=$(sed -n 's/^UXRCE_CLIENT_REPO=//p' "$PINS")
+UXRCE_REF=$(sed -n 's/^UXRCE_CLIENT_REF=//p' "$PINS")
+CDR_REPO=$(sed -n 's/^MICRO_CDR_REPO=//p' "$PINS")
+CDR_REF=$(sed -n 's/^MICRO_CDR_REF=//p' "$PINS")
+[ -n "$UXRCE_REPO" ] && [ -n "$UXRCE_REF" ] && [ -n "$CDR_REPO" ] && [ -n "$CDR_REF" ] \
+  || { echo "could not read pins from $PINS" >&2; exit 2; }
+fetch_pinned "$UXRCE_REPO" "$UXRCE_REF" "$WORK/xrce-client"
+fetch_pinned "$CDR_REPO" "$CDR_REF" "$WORK/micro-cdr"
+EXTRA_CMAKE="$EXTRA_CMAKE -DXRCE_CLIENT_ROOT=/work/xrce-client -DMICRO_CDR_ROOT=/work/micro-cdr"
 
 MOUNT="$WORK"
 if [ -n "${UNOQ_WORK_VOLUME:-}" ]; then
@@ -98,12 +88,10 @@ west update --narrow -o=--depth=1 >/dev/null
 [ -d /work/pyvenv ] || python3 -m venv --system-site-packages /work/pyvenv
 . /work/pyvenv/bin/activate
 pip install -q catkin_pkg lark empy==3.3.4 colcon-common-extensions
-$PREP
-west build -p always -b arduino_uno_q -d /work/build-$APP /work/unoq_$APP -- $EXTRA_CMAKE
+west build -p always -b arduino_uno_q -d /work/build-fw /work/unoq_fw -- $EXTRA_CMAKE
 "
 if [ -n "${UNOQ_WORK_VOLUME:-}" ]; then
-  rm -rf "$WORK/build-$APP"
-  docker cp "$STAGE:/work/build-$APP" "$WORK/build-$APP"
+  rm -rf "$WORK/build-fw"
+  docker cp "$STAGE:/work/build-fw" "$WORK/build-fw"
 fi
-ls -la "$WORK/build-$APP/zephyr/zephyr.bin" "$WORK/build-$APP/zephyr/zephyr.elf"
-echo "$DISTRO" > "$LIBUROS/.lino_built"
+ls -la "$WORK/build-fw/zephyr/zephyr.bin" "$WORK/build-fw/zephyr/zephyr.elf"

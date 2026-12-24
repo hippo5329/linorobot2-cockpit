@@ -626,6 +626,15 @@ def prebuilt_dir_for_env(env: str, distro: Optional[str] = None) -> Optional[str
     """
     if not os.path.isdir(PREBUILT_ROOT):
         return None
+    # The UNO Q has one distro-independent image (native lino_xrce): the
+    # `unoq` profile serves every distro, chosen at run time by the env
+    # block's stamped_cmd_vel. Legacy unoq-<distro> profiles are not picked.
+    if family_for_env(env) == "unoq":
+        d = os.path.join(PREBUILT_ROOT, "unoq")
+        m = _read_manifest(d)
+        if m and m.get("pio_env") == "unoq" and m.get("ros_distro") in ("native", distro or distro_of_env(env)):
+            return d
+        return None
     distro = distro or distro_of_env(env)
     target = env
     try:
@@ -684,8 +693,8 @@ def resolve_artifact(firmware_dir: str, env: str, distro: Optional[str] = None) 
         }
         if not prebuilt:
             info["error"] = (
-                f"No UNO Q image for {info['distro']} here. Fetch the release image with "
-                f"`python3 scripts/fetch_prebuilt.py unoq-{info['distro']}`.")
+                "No UNO Q image here (one distro-independent image). Fetch the release "
+                "image with `python3 scripts/fetch_prebuilt.py unoq`.")
         return info
     if os.path.isdir(local_build) and os.listdir(local_build):
         build_dir, source = local_build, "local-build"
@@ -793,7 +802,7 @@ def flash(
 
     ESP32  -> esptool write_flash at the standard ESP-IDF offsets
     RP2040 -> picotool load -f (force into BOOTSEL), then reboot into the app
-    UNO Q  -> scripts/flash_mcu.py --prebuilt unoq-<distro> (SWD, with a fresh env block)
+    UNO Q  -> scripts/flash_mcu.py --prebuilt unoq (SWD, with a fresh env block)
     """
     lines: List[str] = []
 
@@ -921,19 +930,22 @@ def _flash_with_flash_mcu(result: Dict[str, Any], log: Callable[[str], None], en
                           mode: str, udp_port: int, resume_agent: bool, timeout: int) -> Dict[str, Any]:
     """A board flash_mcu.py writes and this module does not: the UNO Q's STM32U585, over SWD.
 
-    The release image for the stack's distro (fetched, else the copy already here) and a
+    The single distro-independent release image (fetched, else the copy already here) and a
     fresh env block built from the robot's config -- every flash writes one -- in a single
     flash_mcu.py run, its output streamed line by line like esptool's.
     """
     distro = distro or distro_of_env(env)
-    try:
-        target = mcu_identity.env_for_distro(env, distro)
-    except ValueError as exc:
-        result["error"] = str(exc)
-        log(f"[error] {result['error']}")
-        return result
-    import fetch_prebuilt
-    profile = fetch_prebuilt.profile_for_env(target)
+    if family_for_env(env) == "unoq":
+        target, profile = "unoq", "unoq"  # one distro-independent image
+    else:
+        try:
+            target = mcu_identity.env_for_distro(env, distro)
+        except ValueError as exc:
+            result["error"] = str(exc)
+            log(f"[error] {result['error']}")
+            return result
+        import fetch_prebuilt
+        profile = fetch_prebuilt.profile_for_env(target)
     result["profile"] = profile
     if not params_path or not os.path.isfile(params_path):
         result["error"] = ("The UNO Q is flashed with its env block, built from the robot's "

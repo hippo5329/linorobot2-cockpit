@@ -525,7 +525,7 @@ def flash_unoq(args, prebuilt_dir: Optional[str]) -> int:
     if not args.env_only:
         if not prebuilt_dir:
             log("❌ The UNO Q's firmware is built with Zephyr (firmware/zephyr/unoq/build.sh), not "
-                "PlatformIO: flash a prebuilt profile (--prebuilt unoq-<distro>) or --env-only.")
+                "PlatformIO: flash the prebuilt profile (--prebuilt unoq) or --env-only.")
             return 1
         elf = os.path.join(prebuilt_dir, "firmware.elf")
     env_bin = resolve_env_bin(args, prebuilt_dir)

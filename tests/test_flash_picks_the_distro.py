@@ -44,17 +44,17 @@ def prebuilt(tmp_path, monkeypatch):
     return root
 
 
-def test_the_unoq_profile_follows_the_distro(prebuilt):
-    # the variants sort in front of the release images, and all of them say pio_env unoq
+def test_the_unoq_profile_is_the_single_native_image(prebuilt):
+    # One distro-independent image: `unoq` (ros_distro native) serves every
+    # distro; legacy unoq-<distro> profiles are never picked.
     profile(prebuilt, "unoq-jazzy-bno", "unoq", "jazzy")
     profile(prebuilt, "unoq-jazzy", "unoq", "jazzy")
-    profile(prebuilt, "unoq-jazzy.rel", "unoq", "jazzy")
-    profile(prebuilt, "unoq-lyrical-diag", "unoq", "lyrical")
     profile(prebuilt, "unoq-lyrical", "unoq", "lyrical")
-    assert os.path.basename(hs.prebuilt_dir_for_env("unoq", "lyrical")) == "unoq-lyrical"
-    assert os.path.basename(hs.prebuilt_dir_for_env("unoq", "jazzy")) == "unoq-jazzy"
-    assert os.path.basename(hs.prebuilt_dir_for_env("unoq_lyrical")) == "unoq-lyrical"
-    assert os.path.basename(hs.prebuilt_dir_for_env("unoq")) == "unoq-jazzy"
+    profile(prebuilt, "unoq", "unoq", "native")
+    assert os.path.basename(hs.prebuilt_dir_for_env("unoq", "lyrical")) == "unoq"
+    assert os.path.basename(hs.prebuilt_dir_for_env("unoq", "jazzy")) == "unoq"
+    assert os.path.basename(hs.prebuilt_dir_for_env("unoq_lyrical")) == "unoq"
+    assert os.path.basename(hs.prebuilt_dir_for_env("unoq")) == "unoq"
 
 
 def test_a_variant_alone_is_never_the_image(prebuilt):
@@ -91,12 +91,12 @@ def test_another_plain_profile_naming_the_env_is_found(prebuilt):
 def test_the_unoq_is_its_own_family_and_its_artifact_is_the_prebuilt_elf(prebuilt):
     assert hs.family_for_env("unoq") == hs.family_for_env("unoq_lyrical") == "unoq"
     assert hs.family_for_env("pico2_lyrical") == "rp" and hs.family_for_env("esp32s3") == "esp"
-    profile(prebuilt, "unoq-lyrical", "unoq", "lyrical")
+    profile(prebuilt, "unoq", "unoq", "native")
     a = hs.resolve_artifact("firmware", "unoq_lyrical", "lyrical")
     assert a["family"] == "unoq" and not a.get("error")
-    assert a["artifact"].endswith(os.path.join("unoq-lyrical", "firmware.elf"))
-    missing = hs.resolve_artifact("firmware", "unoq", "jazzy")
-    assert "unoq-jazzy" in missing["error"]
+    assert a["artifact"].endswith(os.path.join("unoq", "firmware.elf"))
+    # The same native image serves jazzy too; only a missing profile errors.
+    assert not hs.resolve_artifact("firmware", "unoq", "jazzy").get("error")
 
 
 @pytest.fixture
@@ -122,15 +122,14 @@ def unoq_flash(prebuilt, monkeypatch, tmp_path):
 
 def test_the_unoq_is_flashed_by_flash_mcu_with_the_distros_image_and_a_fresh_env(unoq_flash, prebuilt):
     ran, _, cfg = unoq_flash
-    profile(prebuilt, "unoq-jazzy", "unoq", "jazzy")
-    profile(prebuilt, "unoq-lyrical", "unoq", "lyrical")
+    profile(prebuilt, "unoq", "unoq", "native")
     r = hs.flash(env="unoq_lyrical", port="/dev/ttyHS1", distro="lyrical", params_path=cfg)
     assert r["ok"] is True, r
     fetch, flash = ran
-    assert fetch[-1] == "unoq-lyrical"
+    assert fetch[-1] == "unoq"
     assert flash[2].endswith("flash_mcu.py")
     args = flash[3:]
-    assert args[args.index("--prebuilt") + 1] == "unoq-lyrical"
+    assert args[args.index("--prebuilt") + 1] == "unoq"
     assert args[args.index("--params") + 1] == cfg            # the env block comes from it
     assert args[args.index("--app") + 1] == "base"
     assert args[args.index("--port") + 1] == "/dev/ttyHS1"
@@ -140,23 +139,23 @@ def test_the_unoq_is_flashed_by_flash_mcu_with_the_distros_image_and_a_fresh_env
 def test_an_offline_flash_uses_the_image_already_here(unoq_flash, prebuilt):
     ran, result, cfg = unoq_flash
     result["fetch"] = 1
-    profile(prebuilt, "unoq-jazzy", "unoq", "jazzy")
+    profile(prebuilt, "unoq", "unoq", "native")
     r = hs.flash(env="unoq", port="/dev/ttyHS1", distro="jazzy", params_path=cfg)
-    assert r["ok"] is True and ran[-1][ran[-1].index("--prebuilt") + 1] == "unoq-jazzy"
+    assert r["ok"] is True and ran[-1][ran[-1].index("--prebuilt") + 1] == "unoq"
 
 
-def test_no_image_for_the_distro_is_an_error_not_the_other_one(unoq_flash, prebuilt):
+def test_no_image_is_an_error_not_a_legacy_distro_profile(unoq_flash, prebuilt):
     ran, result, cfg = unoq_flash
     result["fetch"] = 1
     profile(prebuilt, "unoq-jazzy", "unoq", "jazzy")
     r = hs.flash(env="unoq", port="/dev/ttyHS1", distro="lyrical", params_path=cfg)
-    assert r["ok"] is False and "unoq-lyrical" in r["error"]
+    assert r["ok"] is False and "unoq" in r["error"]
     assert not any(c[2].endswith("flash_mcu.py") for c in ran)
 
 
 def test_a_unoq_flash_without_the_robot_config_writes_nothing(unoq_flash, prebuilt):
     ran, _, _ = unoq_flash
-    profile(prebuilt, "unoq-jazzy", "unoq", "jazzy")
+    profile(prebuilt, "unoq", "unoq", "native")
     r = hs.flash(env="unoq", port="/dev/ttyHS1", distro="jazzy", params_path=None)
     assert r["ok"] is False and "env block" in r["error"] and ran == []
 

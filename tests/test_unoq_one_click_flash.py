@@ -2,7 +2,7 @@
 
 The UNO Q's MCU has no USB and no banner on its micro-ROS link, so the USB check, the
 serial probe, picotool and esptool do not apply. The pipeline asks the flash itself
-(OpenOCD verify_image), installs unoq-<distro> when it differs, and writes the env every
+(OpenOCD verify_image), installs the single `unoq` image when it differs, and writes the env every
 run, read back and compared (scripts/unoq_swd.py).
 """
 import json
@@ -18,11 +18,12 @@ import one_click_pipeline as ocp  # noqa: E402
 import unoq_swd  # noqa: E402
 
 
-def test_unoq_is_its_own_silicon_and_resolves_per_distro_without_platformio():
+def test_unoq_is_its_own_silicon_and_resolves_to_one_env_without_platformio():
     assert ocp.is_unoq_env("unoq") and ocp.is_unoq_env("unoq_lyrical")
     assert not ocp.is_unoq_env("pico2")
     assert ocp.resolve_pio_env("unoq", "jazzy") == "unoq"
-    assert ocp.resolve_pio_env("unoq", "lyrical") == "unoq_lyrical"   # no [env:unoq_lyrical] needed
+    assert ocp.resolve_pio_env("unoq", "lyrical") == "unoq"   # one distro-independent image
+    assert ocp.resolve_pio_env("unoq", "rolling") == "unoq"
 
 
 def test_a_local_build_is_refused_for_the_unoq():
@@ -31,11 +32,11 @@ def test_a_local_build_is_refused_for_the_unoq():
     assert "Zephyr" in str(e.value)
 
 
-def test_the_release_profile_is_unoq_distro(monkeypatch):
+def test_the_release_profile_is_the_single_unoq(monkeypatch):
     asked = []
     monkeypatch.setattr(ocp.fetch_prebuilt, "fetch", lambda p: asked.append(p) or f"/x/{p}")
-    assert ocp.firmware_source("auto", "unoq_lyrical", "lyrical") == ("prebuilt", "/x/unoq-lyrical")
-    assert asked == ["unoq-lyrical"]
+    assert ocp.firmware_source("auto", "unoq_lyrical", "lyrical") == ("prebuilt", "/x/unoq")
+    assert asked == ["unoq"]
 
 
 def _prebuilt(tmp_path, commit="abc1234", distro="jazzy"):

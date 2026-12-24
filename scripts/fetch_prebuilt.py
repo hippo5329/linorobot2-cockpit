@@ -111,10 +111,11 @@ def repo_version() -> str:
 
 def build_hint(profile: str) -> str:
     """How to build this profile's image locally. The UNO Q's is Zephyr, not PlatformIO."""
-    if profile.startswith("unoq-"):
-        distro = profile.split("-", 1)[1]
-        return (f"MICROROS_DISTRO={distro} firmware/zephyr/unoq/build.sh <workdir> && "
-                f"python3 scripts/package_unoq.py <workdir>/build-fw {distro}")
+    if profile == "unoq" or profile.startswith("unoq-"):
+        # One distro-independent image (native lino_xrce); legacy unoq-<distro>
+        # names resolve to the same single build.
+        return ("firmware/zephyr/unoq/build.sh <workdir> && "
+                "python3 scripts/package_unoq.py <workdir>/build-fw")
     return f"python3 scripts/build_prebuilt.py {profile}"
 
 

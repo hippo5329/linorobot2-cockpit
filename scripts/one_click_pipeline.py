@@ -748,11 +748,11 @@ def resolve_pio_env(pio_env: str, distro: str) -> str:
     name it. Anything but jazzy maps to the `<env>_<distro>` variant
     firmware/platformio.ini declares.
     """
+    if is_unoq_env(pio_env):
+        return "unoq"        # Zephyr, not PlatformIO: one distro-independent image
     if not distro or distro == "jazzy" or pio_env.endswith(f"_{distro}"):
         return pio_env
     candidate = f"{pio_env}_{distro}"
-    if is_unoq_env(pio_env):
-        return candidate     # Zephyr, not PlatformIO: release profile unoq-<distro>
     ini = os.path.join(REPO_ROOT, "firmware", "platformio.ini")
     try:
         declared = f"[env:{candidate}]" in open(ini).read()
@@ -1978,7 +1978,7 @@ def firmware_source(mode: str, pio_env: str, distro: str) -> tuple:
             raise SystemExit("❌ The UNO Q's firmware is built with Zephyr (firmware/zephyr/unoq/build.sh), "
                              "not here. Use the release image (--firmware prebuilt) or package your own "
                              "build into firmware/prebuilt/ with scripts/package_unoq.py.")
-        profile = fetch_prebuilt.profile_for_env(pio_env)
+        profile = "unoq"  # one distro-independent image, not unoq-<distro>
         local = os.path.join(REPO_ROOT, "firmware", "prebuilt", profile)
         try:
             return "prebuilt", fetch_prebuilt.fetch(profile)
@@ -2078,12 +2078,34 @@ def probe_unoq(prebuilt_dir: str) -> dict:
             "local": local, "_human": human}
 
 
-def flash_unoq(prebuilt_dir: str, params_path: str, mode: str, firmware: bool) -> bool:
-    """The env block, built from this config, and the application when asked, over SWD."""
+def flash_unoq(prebuilt_dir: str, params_path: str, mode: str, firmware: bool,
+               distro: str = None) -> bool:
+    """The env block, built from this config, and the application when asked, over SWD.
+
+    The image is distro-independent, so the env block carries the run's
+    /cmd_vel type: stamped_cmd_vel from the distro (jazzy/humble/iron ->
+    Twist, else TwistStamped), unless the config pins it explicitly.
+    """
     import unoq_swd
     env_bin = os.path.join(tempfile.gettempdir(), f"lino_unoq_env_{os.getpid()}.bin")
     cmd = [sys.executable, os.path.join(REPO_ROOT, "scripts", "mcu_env.py"), "build",
            "--params", os.path.abspath(params_path), "--out", env_bin, "--set", "app=base"]
+    if distro:
+        try:
+            import yaml as _yaml
+            with open(params_path) as _fh:
+                cfg = _yaml.safe_load(_fh)
+        except Exception:
+            cfg = None
+        pinned = None
+        if isinstance(cfg, dict):
+            pinned = (cfg.get("base_controller") or {}).get("stamped_cmd_vel")
+            if pinned in (None, "auto", ""):
+                pinned = (cfg.get("kinematics") or {}).get("stamped_cmd_vel")
+        if pinned not in (None, "auto", ""):
+            cmd += ["--set", f"stamped_cmd_vel={str(pinned).lower() in ('true', '1', 'yes')}"]
+        else:
+            cmd += ["--set", f"stamped_cmd_vel={distro not in ('humble', 'iron', 'jazzy')}"]
     sensors = sensors_for_mode(mode)
     if sensors:
         cmd += ["--sensors", sensors]
@@ -2824,7 +2846,7 @@ def main():
                    else "requested with --flash")
             print(f"\n[3/6] [FLASH] Updating the firmware on '{controller}' ({serial_port}) — {why}.")
             release_serial_port(serial_port)
-            ok = (flash_unoq(prebuilt_dir, params_path, args.mode, firmware=True) if unoq
+            ok = (flash_unoq(prebuilt_dir, params_path, args.mode, firmware=True, distro=args.distro) if unoq
                   else flash_firmware(pio_env, serial_port, flash_baud, params_path, controller,
                                       source, prebuilt_dir, args))
             if not ok:
@@ -2841,7 +2863,7 @@ def main():
                    else "every run writes it, so the board cannot be running an env nobody chose")
             print(f"\n[3/6] [ENV] Writing the env block only — {why}. The firmware is not touched.")
             release_serial_port(serial_port)
-            ok = (flash_unoq(prebuilt_dir, params_path, args.mode, firmware=False) if unoq
+            ok = (flash_unoq(prebuilt_dir, params_path, args.mode, firmware=False, distro=args.distro) if unoq
                   else write_env_only(pio_env, serial_port, flash_baud, params_path, controller,
                                       timeout=args.flash_timeout, sensors=sensors_for_mode(args.mode)))
             if not ok:
