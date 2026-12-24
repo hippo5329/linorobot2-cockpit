@@ -162,6 +162,9 @@ bool ensure_session(void)
 {
     if (g_session_ready) return true;
     g_session_connected = false;
+    /* A new session has not synced yet: a previous session's
+     * g_time_synced must not make rmw_uros_epoch_synchronized() lie. */
+    g_time_synced = false;
     if (!install_session_transport()) return false;
     if (!lino_xrce_session_connect(&g_session)) return false;
     g_session_connected = true;
@@ -223,8 +226,10 @@ rcl_ret_t rclc_support_fini(rclc_support_t *)
 {
     if (g_session_ready) { lino_xrce_session_close(&g_session); g_session_ready = false; }
     /* destroyEntities() reaches here via rclc_support_fini(): a torn-down
-     * session must ping statelessly again, not session-sync. */
+     * session must ping statelessly again, not session-sync, and must
+     * not report a time sync it can no longer serve. */
     g_session_connected = false;
+    g_time_synced = false;
     return RCL_RET_OK;
 }
 rcl_ret_t rclc_node_init_default(rcl_node_t *node, const char *, const char *, rclc_support_t *)
@@ -304,16 +309,36 @@ static void maybe_timer(rclc_executor_t *e)
         e->timer->callback(e->timer, last);
     }
 }
+/* How long a spin may wait for inbound data: at most until the next
+ * timer deadline, and never more than the caller's timeout. Passing
+ * the caller's 100 ms straight to uxr_run_session_timeout() stalls
+ * every loop() iteration for the full 100 ms (that function
+ * re-listens until its timeout expires, even after a message
+ * arrives), so a 20 ms control period ran at 100 + 20 ms = 8.33 Hz.
+ * With the deadline cap, spin_some blocks only until the timer is
+ * due or a /cmd_vel sample lands, then maybe_timer() fires on time. */
+static int spin_wait_ms(rclc_executor_t *e, int64_t timeout_ns)
+{
+    if (timeout_ns <= 0) return 0;
+    if (!e->timer || !e->timer->valid || e->timer->period_ns <= 0) return 0;
+    int64_t deadline = e->timer->last_call_ns + e->timer->period_ns;
+    int64_t now = uxr_nanos();
+    if (deadline <= now) return 0;
+    int64_t wait_ns = deadline - now;
+    if (wait_ns > timeout_ns) wait_ns = timeout_ns;
+    int ms = (int)(wait_ns / 1000000);
+    return ms > 0 ? ms : 1;
+}
 rcl_ret_t rclc_executor_spin_some(rclc_executor_t *e, int64_t timeout_ns)
 {
-    if (g_session_ready) lino_xrce_session_spin(&g_session, (int)(timeout_ns / 1000000));
+    if (g_session_ready) lino_xrce_session_spin_until_data(&g_session, spin_wait_ms(e, timeout_ns));
     drain_subs(e);
     maybe_timer(e);
     return RCL_RET_OK;
 }
 rcl_ret_t rclc_executor_spin_all(rclc_executor_t *e, int64_t timeout_ns)
 {
-    if (g_session_ready) lino_xrce_session_spin(&g_session, (int)(timeout_ns / 1000000));
+    if (g_session_ready) lino_xrce_session_spin_until_data(&g_session, spin_wait_ms(e, timeout_ns));
     drain_subs(e);
     maybe_timer(e);
     return RCL_RET_OK;

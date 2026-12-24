@@ -1,5 +1,6 @@
 // lino_xrce_session.c -- see lino_xrce_session.h.
 #include "lino_xrce_session.h"
+#include "lino_xrce_time.h"
 #include <stdio.h>
 #include <string.h>
 /* POSIX UDP transport only on the host (LINO_HOST) or a plain Unix build.
@@ -31,25 +32,33 @@ static int64_t now_ms(void)
 }
 #endif
 
-/* TimeSyncWithCb (eProsima example): running-average offset filter so
- * uxr_epoch_nanos() stays monotonic/smooth over serial/Wi-Fi jitter. */
+/* Running-average clock-offset filter so uxr_epoch_nanos() stays
+ * monotonic/smooth over serial/Wi-Fi jitter. The offset itself comes
+ * from lino_xrce_compute_time_offset() -- see lino_xrce_time.h for why
+ * the eProsima TimeSyncWithCb example's formula is half the RTT, not
+ * the clock offset. The first sample always sets the estimate; later
+ * samples are folded in only within the guard, and only accepted
+ * samples advance the count, so the running average's denominator
+ * matches the number of samples actually folded in. */
 static void on_time(uxrSession *session, int64_t current_timestamp,
                     int64_t transmit_timestamp, int64_t received_timestamp,
                     int64_t originate_timestamp, void *args)
 {
     lino_xrce_session_t *s = (lino_xrce_session_t *)args;
-    int64_t offset = ((current_timestamp - originate_timestamp) -
-                      (transmit_timestamp - received_timestamp)) / 2;
+    int64_t offset = lino_xrce_compute_time_offset(current_timestamp,
+                                                   transmit_timestamp,
+                                                   received_timestamp,
+                                                   originate_timestamp);
     if (s->time_samples == 0) {
         session->time_offset = offset;
-    } else {
-        /* Running average, as in the example; keep it bounded by only
-         * folding in samples that are not wildly off the current estimate. */
-        if (offset > session->time_offset - 1000000 && offset < session->time_offset + 1000000)
-            session->time_offset = (session->time_offset * (int64_t)s->time_samples + offset)
-                                    / (int64_t)(s->time_samples + 1);
+        s->time_samples++;
+    } else if (offset > session->time_offset - LINO_XRCE_TIME_OFFSET_GUARD_NS &&
+               offset < session->time_offset + LINO_XRCE_TIME_OFFSET_GUARD_NS) {
+        session->time_offset = (session->time_offset * (int64_t)s->time_samples + offset)
+                                / (int64_t)(s->time_samples + 1);
+        s->time_samples++;
     }
-    s->time_samples++;
+    /* Outlier samples are dropped without touching time_samples. */
 }
 
 /* ---- POSIX UDP custom transport (host / Sim MCU) ---- */
@@ -94,6 +103,13 @@ static size_t transport_read(uxrCustomTransport *t, uint8_t *buf, size_t len, in
     lino_xrce_session_t *s = (lino_xrce_session_t *)t->args;
     (void)err;
     if (s->sock < 0 && !transport_open(t)) return 0;
+    if (timeout <= 0) {
+        /* Non-blocking drain: SO_RCVTIMEO of 0 disables the timeout on
+         * Linux (recv blocks forever), so a zero-timeout poll must use
+         * MSG_DONTWAIT instead of the socket option. */
+        ssize_t n = recv(s->sock, buf, len, MSG_DONTWAIT);
+        return (n < 0) ? 0 : (size_t)n;
+    }
     struct timeval tv;
     tv.tv_sec = timeout / 1000;
     tv.tv_usec = (timeout % 1000) * 1000;
@@ -299,6 +315,14 @@ bool lino_xrce_session_publish(lino_xrce_session_t *s, uxrObjectId datawriter,
 
 bool lino_xrce_session_spin(lino_xrce_session_t *s, int timeout_ms)
 { return uxr_run_session_timeout(&s->session, timeout_ms); }
+/* Like spin(), but returns as soon as a topic/request/reply is
+ * delivered (uxr_run_session_until_data), instead of always consuming
+ * the whole timeout: uxr_run_session_timeout() re-listens until its
+ * timeout expires even after a message arrives. Callers that spin
+ * from a control loop must use this, capped at the next timer
+ * deadline, or every loop iteration stalls for the full timeout. */
+bool lino_xrce_session_spin_until_data(lino_xrce_session_t *s, int timeout_ms)
+{ return uxr_run_session_until_data(&s->session, timeout_ms); }
 bool lino_xrce_session_sync(lino_xrce_session_t *s, int timeout_ms)
 { return uxr_sync_session(&s->session, timeout_ms); }
 int64_t lino_xrce_session_epoch_nanos(lino_xrce_session_t *s)

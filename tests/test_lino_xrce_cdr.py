@@ -253,6 +253,98 @@ def test_agent_restart_reconnect_uses_session_bound_sync():
     assert "uxr_sync_session(&s->session, timeout_ms)" in sync
 
 
+def test_on_time_clock_offset_not_rtt(tmp_path):
+    """Regression: on_time computed half the round trip, not the clock
+    offset, so uxr_epoch_nanos() stayed on MCU uptime (~652 s) and the
+    EKF integrated dt ~ 1.8e9 s. The no-callback default in the pinned
+    Micro-XRCE-DDS-Client computes ((t0 + t3) - (t1 + t2)) / 2 with
+    t0 = originate (client send), t1 = transmit argument (agent
+    receive), t2 = received argument (agent transmit), t3 = current.
+    Compile the actual helper and check the brief's realistic sample:
+    client uptime 652 s, agent epoch 1798094346 s, 1 ms of agent
+    processing, 2 ms round trip."""
+    session = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_session.c").read_text()
+    on_time = session[session.index("static void on_time"):session.index("/* ---- POSIX UDP")]
+    assert "lino_xrce_compute_time_offset" in on_time
+    assert "((current_timestamp - originate_timestamp) -" not in on_time
+    assert "LINO_XRCE_TIME_OFFSET_GUARD_NS" in on_time
+    # First sample sets the estimate; only accepted samples advance
+    # the count, so a rejected outlier cannot bias the average.
+    assert on_time.count("s->time_samples++;") == 2
+    harness = tmp_path / "time_offset_harness.c"
+    harness.write_text(
+        '#include <stdio.h>\n#include <stdint.h>\n#include "lino_xrce_time.h"\n'
+        "int main(void) {\n"
+        "  int64_t t0 = 652000000000LL;\n"
+        "  int64_t t1 = 1798094346000000000LL;\n"
+        "  int64_t t2 = t1 + 1000000LL;\n"
+        "  int64_t t3 = 652002000000LL;\n"
+        "  int64_t offset = lino_xrce_compute_time_offset(t3, t1, t2, t0);\n"
+        "  printf(\"%lld %lld\\n\", (long long)offset, (long long)(t3 - offset));\n"
+        "  return 0;\n}\n")
+    exe = tmp_path / "time_offset_harness"
+    subprocess.run(["gcc", "-std=c99", "-Wall", "-Wextra", "-I",
+                    str(ROOT / "firmware/common/lib/lino_xrce"),
+                    str(harness), "-o", str(exe)], check=True, capture_output=True, text=True)
+    offset_s, epoch_s = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.split()
+    assert abs(int(epoch_s) - 1798094346000000000) <= 10_000_000, epoch_s
+    # The old RTT formula would have left the epoch at ~652 s.
+    assert abs(((652002000000 - 652000000000) - (1798094346000000000 - 1798094346001000000)) // 2) < 10_000_000
+
+
+def test_spin_some_does_not_block_for_full_caller_timeout():
+    """Regression: rclc_executor_spin_some passed the caller's 100 ms
+    to uxr_run_session_timeout(), which re-listens until the timeout
+    expires even after a message arrives -- 100 ms + 20 ms control
+    period = 8.33 Hz. The spin must wait only until the next timer
+    deadline (capped at the caller timeout) and return as soon as
+    data is delivered."""
+    compat = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_compat.cpp").read_text()
+    session = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_session.c").read_text()
+    assert "bool lino_xrce_session_spin_until_data" in session
+    assert "uxr_run_session_until_data(&s->session, timeout_ms)" in session
+    wait = compat[compat.index("static int spin_wait_ms"):compat.index("rcl_ret_t rclc_executor_spin_some")]
+    assert "e->timer->last_call_ns + e->timer->period_ns" in wait
+    assert "if (wait_ns > timeout_ns) wait_ns = timeout_ns;" in wait
+    assert "if (deadline <= now) return 0;" in wait
+    for name in ("rclc_executor_spin_some", "rclc_executor_spin_all"):
+        body = compat[compat.index(f"rcl_ret_t {name}"):compat.index("rcl_ret_t", compat.index(f"rcl_ret_t {name}") + 10)]
+        assert "lino_xrce_session_spin_until_data(&g_session, spin_wait_ms(e, timeout_ns))" in body
+        assert "lino_xrce_session_spin(&g_session, (int)(timeout_ns / 1000000))" not in body
+    # POSIX zero-timeout polls must not set SO_RCVTIMEO 0 (that
+    # disables the timeout on Linux and recv blocks forever).
+    read = session[session.index("static size_t transport_read"):session.index("#endif /* LINO_XRCE_HAVE_POSIX_UDP */")]
+    assert "if (timeout <= 0)" in read and "MSG_DONTWAIT" in read
+
+
+def test_time_synced_reset_on_teardown():
+    compat = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_compat.cpp").read_text()
+    ensure = compat[compat.index("bool ensure_session(void)"):compat.index("#define TS_DEF")]
+    assert "g_time_synced = false;" in ensure
+    fini = compat[compat.index("rcl_ret_t rclc_support_fini"):compat.index("rcl_ret_t rclc_node_init_default")]
+    assert "g_time_synced = false;" in fini
+    sync = compat[compat.index("rmw_ret_t rmw_uros_sync_session"):compat.index("bool rmw_uros_epoch_synchronized")]
+    assert "g_time_synced = true;" in sync
+
+
+def test_qos_reliability_mapping_and_verifier_probe():
+    """The RELIABILITY warning was the verifier's own probe, not a
+    firmware QoS bug: it created a RELIABLE subscriber for topics the
+    firmware (best_effort by default) publishes BEST_EFFORT, which DDS
+    rejects. Firmware mapping is correct and must stay so; the
+    verifier now subscribes BEST_EFFORT only, which matches both."""
+    compat = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_compat.cpp").read_text()
+    assert "rclc_publisher_init_default(rcl_publisher_t *p" in compat
+    assert "{ return init_pub(p, ts, t, true); }" in compat
+    assert "{ return init_pub(p, ts, t, false); }" in compat
+    session = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_session.c").read_text()
+    assert "reliable ? UXR_RELIABILITY_RELIABLE : UXR_RELIABILITY_BEST_EFFORT" in session
+    verifier = (ROOT / "scripts/verify_topics.py").read_text()
+    assert "reliable_qos" not in verifier
+    assert verifier.count("create_subscription(") == 7
+    assert all("sensor_qos" in ln for ln in verifier.splitlines() if "create_subscription(" in ln)
+
+
 def test_cmdvel_continuous_delivery_regression():
     """Regression: /cmd_vel must be requested with unlimited samples and
     the UDP TX path must not flush() (which clears the ESP32 rx_buffer)."""

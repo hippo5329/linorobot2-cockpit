@@ -23,6 +23,7 @@
 #include <uxr/client/util/ping.h>
 #include <uxr/client/profile/transport/custom/custom_transport.h>
 #include "lino_xrce_msgs.h"
+#include "lino_xrce_time.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -91,6 +92,7 @@ bool lino_xrce_session_publish(lino_xrce_session_t *s, uxrObjectId datawriter,
                                bool reliable, bool (*serialize)(ucdrBuffer *, const void *),
                                const void *msg);
 bool lino_xrce_session_spin(lino_xrce_session_t *s, int timeout_ms);
+bool lino_xrce_session_spin_until_data(lino_xrce_session_t *s, int timeout_ms);
 bool lino_xrce_session_sync(lino_xrce_session_t *s, int timeout_ms);
 int64_t lino_xrce_session_epoch_nanos(lino_xrce_session_t *s);
 bool lino_xrce_session_close(lino_xrce_session_t *s);

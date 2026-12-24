@@ -238,11 +238,12 @@ class TopicVerifier(Node):
             depth=10,
             durability=DurabilityPolicy.VOLATILE,
         )
-        reliable_qos = QoSProfile(
-            reliability=ReliabilityPolicy.RELIABLE,
-            history=HistoryPolicy.KEEP_LAST,
-            depth=10,
-        )
+        # One BEST_EFFORT subscription per topic, not a RELIABLE duplicate:
+        # a BEST_EFFORT subscriber matches both BEST_EFFORT and RELIABLE
+        # publishers in DDS, while a RELIABLE subscriber against the
+        # firmware's default BEST_EFFORT publishers is incompatible and
+        # only logs "offering incompatible QoS ... RELIABILITY" -- it
+        # never receives a sample. The duplicate bought nothing.
 
         self.timestamps: Dict[str, List[float]] = {
             "/odom": [],
@@ -262,11 +263,10 @@ class TopicVerifier(Node):
             self.samples["/scan"] = None
             self.thresholds["/scan"] = scan_min_hz
 
-        # Create subscribers with dual QoS to ensure discovery regardless of publisher profile
-        self.create_subscription(Odometry, "/odom", self._odom_cb, reliable_qos)
+        # One BEST_EFFORT subscription per topic: it discovers/matches
+        # both BEST_EFFORT and RELIABLE publishers (see sensor_qos above).
         self.create_subscription(Odometry, "/odom", self._odom_cb, sensor_qos)
         if self.check_imu:
-            self.create_subscription(Imu, "/imu/data", self._imu_cb, reliable_qos)
             self.create_subscription(Imu, "/imu/data", self._imu_cb, sensor_qos)
         else:
             for table in (self.timestamps, self.samples, self.thresholds):
@@ -289,13 +289,9 @@ class TopicVerifier(Node):
             "/battery": None,
         }
         self.create_subscription(MagneticField, "/imu/mag", self._mag_cb, sensor_qos)
-        self.create_subscription(MagneticField, "/imu/mag", self._mag_cb, reliable_qos)
         self.create_subscription(FluidPressure, "/pressure", self._pressure_cb, sensor_qos)
-        self.create_subscription(FluidPressure, "/pressure", self._pressure_cb, reliable_qos)
         self.create_subscription(Temperature, "/temperature", self._temp_cb, sensor_qos)
-        self.create_subscription(Temperature, "/temperature", self._temp_cb, reliable_qos)
         self.create_subscription(BatteryState, "/battery", self._battery_cb, sensor_qos)
-        self.create_subscription(BatteryState, "/battery", self._battery_cb, reliable_qos)
 
     def _mag_cb(self, msg: MagneticField):
         self.optional_samples["/imu/mag"] = msg
