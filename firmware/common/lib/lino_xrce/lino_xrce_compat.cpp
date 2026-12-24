@@ -67,6 +67,13 @@ extern "C" int64_t uxr_nanos(void);
 namespace {
 lino_xrce_session_t g_session;
 bool g_session_ready = false;
+/* True only after lino_xrce_session_connect() succeeds (see ensure_session,
+ * called from rclc_support_init_with_options). Distinct from g_session_ready:
+ * install_session_transport() may have run (transport installed, no session)
+ * while still WAITING_AGENT, and a restarted agent answers stateless
+ * GET_INFO but holds no session for this client -- so pinging must switch
+ * from stateless ping to session-bound sync once connected. */
+bool g_session_connected = false;
 bool g_time_synced = false;
 int g_domain_id = 0;
 char g_agent_ip[64] = "127.0.0.1";
@@ -154,8 +161,10 @@ bool install_session_transport(void)
 bool ensure_session(void)
 {
     if (g_session_ready) return true;
+    g_session_connected = false;
     if (!install_session_transport()) return false;
     if (!lino_xrce_session_connect(&g_session)) return false;
+    g_session_connected = true;
     g_session_ready = true;
     return true;
 }
@@ -213,6 +222,9 @@ rcl_ret_t rclc_support_init_with_options(rclc_support_t *support, uint64_t, cons
 rcl_ret_t rclc_support_fini(rclc_support_t *)
 {
     if (g_session_ready) { lino_xrce_session_close(&g_session); g_session_ready = false; }
+    /* destroyEntities() reaches here via rclc_support_fini(): a torn-down
+     * session must ping statelessly again, not session-sync. */
+    g_session_connected = false;
     return RCL_RET_OK;
 }
 rcl_ret_t rclc_node_init_default(rcl_node_t *node, const char *, const char *, rclc_support_t *)
@@ -310,6 +322,17 @@ rcl_ret_t rclc_executor_fini(rclc_executor_t *) { return RCL_RET_OK; }
 
 rmw_ret_t rmw_uros_ping_agent(int timeout_ms, int attempts)
 {
+    if (g_session_connected) {
+        /* AGENT_CONNECTED: session-bound TIMESTAMP (uxr_sync_session on
+         * session.info.id). A freshly restarted MicroXRCEAgent still answers
+         * stateless GET_INFO with OK but holds no ProxyClient session for
+         * this client_key, so it drops the session TIMESTAMP and sync times
+         * out -> RMW_RET_ERROR -> main.cpp AGENT_DISCONNECTED ->
+         * destroyEntities() -> WAITING_AGENT -> createEntities() reconnect.
+         * The old stateless ping masked exactly this restart. */
+        return lino_xrce_session_sync(&g_session, timeout_ms) ? RMW_RET_OK : RMW_RET_ERROR;
+    }
+    /* WAITING_AGENT: no session yet -- stateless GET_INFO to discover an agent. */
     if (!g_session_ready && !install_session_transport()) return RMW_RET_ERROR;
     return lino_xrce_session_ping(&g_session, timeout_ms, (uint8_t)attempts) ? RMW_RET_OK : RMW_RET_ERROR;
 }

@@ -225,6 +225,34 @@ def c_msgs(tmp_path_factory):
     return msgs
 
 
+def test_agent_restart_reconnect_uses_session_bound_sync():
+    """Regression: a restarted MicroXRCEAgent answers stateless GET_INFO
+    (uxr_ping_agent_attempts) with OK even though it holds no session for
+    this client_key, so rmw_uros_ping_agent() must not use the stateless
+    ping once connected. Connected -> session-bound lino_xrce_session_sync()
+    (uxr_sync_session TIMESTAMP on session.info.id, dropped by an agent
+    with no session -> timeout -> AGENT_DISCONNECTED -> destroyEntities ->
+    WAITING_AGENT -> createEntities reconnect). Not connected -> stateless
+    ping to discover an agent. g_session_connected is set only after
+    lino_xrce_session_connect() succeeds and cleared in rclc_support_fini()
+    (the destroyEntities() path)."""
+    compat = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_compat.cpp").read_text()
+    assert "bool g_session_connected = false;" in compat
+    ensure = compat[compat.index("bool ensure_session(void)"):compat.index("#define TS_DEF")]
+    assert "lino_xrce_session_connect(&g_session)" in ensure
+    assert "g_session_connected = true;" in ensure
+    fini = compat[compat.index("rcl_ret_t rclc_support_fini"):compat.index("rcl_ret_t rclc_node_init_default")]
+    assert "g_session_connected = false;" in fini
+    ping = compat[compat.index("rmw_ret_t rmw_uros_ping_agent"):compat.index("rmw_ret_t rmw_uros_sync_session")]
+    assert "if (g_session_connected)" in ping
+    assert "lino_xrce_session_sync(&g_session, timeout_ms)" in ping
+    assert "lino_xrce_session_ping(&g_session, timeout_ms, (uint8_t)attempts)" in ping
+    assert ping.index("lino_xrce_session_sync") < ping.index("lino_xrce_session_ping")
+    session = (ROOT / "firmware/common/lib/lino_xrce/lino_xrce_session.c").read_text()
+    sync = session[session.index("bool lino_xrce_session_sync"):session.index("int64_t lino_xrce_session_epoch_nanos")]
+    assert "uxr_sync_session(&s->session, timeout_ms)" in sync
+
+
 def test_cmdvel_continuous_delivery_regression():
     """Regression: /cmd_vel must be requested with unlimited samples and
     the UDP TX path must not flush() (which clears the ESP32 rx_buffer)."""
