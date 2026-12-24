@@ -9,4 +9,8 @@
 #include "rclc/rclc.h"
 #include "rmw_microros/rmw_microros.h"
 #include "micro_ros_utilities/string_utilities.h"
+/* Batch a control cycle's rcl_publish() calls into one XRCE flush (see
+ * lino_xrce_session_defer_begin/end). No-ops when no session is up. */
+void lino_xrce_batch_begin(void);
+void lino_xrce_batch_end(void);
 #endif

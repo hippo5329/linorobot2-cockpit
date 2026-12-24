@@ -284,12 +284,20 @@ bool lino_xrce_session_create_subscriber(lino_xrce_session_t *s, const char *top
     return true;
 }
 
+void lino_xrce_session_defer_begin(lino_xrce_session_t *s)
+{ if (s) s->defer_depth++; }
+void lino_xrce_session_defer_end(lino_xrce_session_t *s)
+{
+    if (!s || s->defer_depth <= 0) return;
+    if (--s->defer_depth == 0) uxr_flash_output_streams(&s->session);
+}
+
 bool lino_xrce_session_write(lino_xrce_session_t *s, uxrObjectId datawriter,
                              ucdrBuffer *ub, uint32_t len, bool reliable)
 {
     uxrStreamId stream = reliable ? s->out_rel : s->out_be;
     uxr_prepare_output_stream(&s->session, stream, datawriter, ub, len);
-    uxr_flash_output_streams(&s->session);
+    if (s->defer_depth == 0) uxr_flash_output_streams(&s->session);
     return true;
 }
 
@@ -309,7 +317,7 @@ bool lino_xrce_session_publish(lino_xrce_session_t *s, uxrObjectId datawriter,
     uxr_prepare_output_stream(&s->session, stream, datawriter, &ub, len);
     if (ucdr_buffer_has_error(&ub)) return false;
     if (!serialize(&ub, msg) || ucdr_buffer_has_error(&ub)) return false;
-    uxr_flash_output_streams(&s->session);
+    if (s->defer_depth == 0) uxr_flash_output_streams(&s->session);
     return true;
 }
 

@@ -476,6 +476,7 @@ static uint8_t *raw_scan_batch = NULL;
 static size_t raw_scan_batch_len = 0;
 bool raw_scan_pub_ready = false;
 
+
 void initRawScan(void)
 {
     if (!raw_scan_batch)
@@ -737,6 +738,17 @@ static inline void ledInit() {
 static inline void ledWrite(bool level) {
     if (led_pin < 0)
         return;
+    // Write only on a change. The brake check in moveBase() calls this every
+    // control cycle while no /cmd_vel is arriving, and on a CYW43 board
+    // (led=64) digitalWrite() goes through cyw43_arch_gpio_put(), which
+    // blocks ~70 ms per call on the RP2350 -- that alone capped the control
+    // loop at ~13 Hz (raw /odom/unfiltered and /imu/data both ~10 Hz, min
+    // gap 79 ms) while the RP2040, whose gpio_put returns at once, ran ~37 Hz.
+    // The level is already what the pin holds, so a repeat write is a no-op.
+    static bool led_level = false;   // ledInit() drives LOW first
+    if (level == led_level)
+        return;
+    led_level = level;
     digitalWrite(led_pin, level ? HIGH : LOW);
 }
 
@@ -2440,7 +2452,7 @@ static inline float rangeAheadOrNegative()
 void moveBase()
 {
     // brake if there's no command received, or when it's only the first command sent
-    if(((millis() - prev_cmd_time) >= 200)) 
+    if(((millis() - prev_cmd_time) >= 200))
     {
         twist_msg.linear.x = 0.0;
         twist_msg.linear.y = 0.0;
@@ -2484,8 +2496,8 @@ void moveBase()
 
     // get the required rpm for each motor based on required velocities, and base used
     Kinematics::rpm req_rpm = kinematics->getRPM(
-        twist_msg.linear.x, 
-        twist_msg.linear.y, 
+        twist_msg.linear.x,
+        twist_msg.linear.y,
         twist_msg.angular.z
     );
 
@@ -2929,6 +2941,9 @@ void publishData()
         mag_msg->header.stamp.nanosec = time_stamp.tv_nsec;
     }
 
+    // One XRCE flush for the whole cycle instead of one per rcl_publish():
+    // the messages leave in a single framed transport write.
+    lino_xrce_batch_begin();
     if (imu_present)
         RCSOFTCHECK(rcl_publish(&imu_publisher, imu_msg, NULL));
     if (publish_mag)
@@ -3045,6 +3060,7 @@ void publishData()
                 }
             }
         });
+    lino_xrce_batch_end();
     diagTime(DIAGT_PUB, micros() - pub_t0);
 }
 

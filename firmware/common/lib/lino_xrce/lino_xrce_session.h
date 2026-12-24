@@ -52,6 +52,7 @@ typedef struct {
     void *transport_args; /* args passed to uxr_init_custom_transport */
     uint64_t time_samples; /* TimeSyncWithCb running-average sample count */
     bool connected;
+    int defer_depth; /* >0: publish/write prepare into the stream but do not flash */
     uint16_t next_id; /* per-type entity counter, starting at 1 */
     /* Twist / TwistStamped dispatch */
     void (*on_twist)(void *user, const geometry_msgs__msg__Twist *msg);
@@ -91,6 +92,11 @@ bool lino_xrce_session_write(lino_xrce_session_t *s, uxrObjectId datawriter,
 bool lino_xrce_session_publish(lino_xrce_session_t *s, uxrObjectId datawriter,
                                bool reliable, bool (*serialize)(ucdrBuffer *, const void *),
                                const void *msg);
+/* Defer uxr_flash_output_streams() across several publish/write calls so a
+ * control cycle's messages leave in ONE framed transport write instead of
+ * one per topic. Nested-safe; the outermost end flashes once. */
+void lino_xrce_session_defer_begin(lino_xrce_session_t *s);
+void lino_xrce_session_defer_end(lino_xrce_session_t *s);
 bool lino_xrce_session_spin(lino_xrce_session_t *s, int timeout_ms);
 bool lino_xrce_session_spin_until_data(lino_xrce_session_t *s, int timeout_ms);
 bool lino_xrce_session_sync(lino_xrce_session_t *s, int timeout_ms);

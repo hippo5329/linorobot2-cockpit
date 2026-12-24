@@ -409,6 +409,8 @@ bool initUrosTransport(void)
     return true;
 }
 bool urosTransportIsUdp(void) { return g_use_udp; }
+void lino_xrce_batch_begin(void) { if (g_session_ready) lino_xrce_session_defer_begin(&g_session); }
+void lino_xrce_batch_end(void) { if (g_session_ready) lino_xrce_session_defer_end(&g_session); }
 
 
 
