@@ -726,6 +726,15 @@ static bool mag_from_wheels = false;
 static int led_pin = -1;
 
 static inline void ledInit() {
+#if defined(PICO_CYW43_SUPPORTED)
+    // CYW43 boards (picow/pico2w): the onboard LED hangs off the radio
+    // chip, and digitalWrite() to it goes through cyw43_arch_gpio_put(),
+    // which blocks ~70 ms per call on the RP2350. Disable the LED
+    // completely -- even if LED_PIN or the env `led` key names pin 64 --
+    // so no pinMode()/digitalWrite() ever touches CYW43 GPIO.
+    led_pin = -1;
+    return;
+#else
     initMcuEnv();
     const char *value = envGet("led", NULL);
     led_pin = (value && *value) ? (int)strtol(value, NULL, 10) : (int)(LED_PIN);
@@ -733,9 +742,15 @@ static inline void ledInit() {
         return;
     pinMode(led_pin, OUTPUT);
     digitalWrite(led_pin, LOW);
+#endif
 }
 
 static inline void ledWrite(bool level) {
+#if defined(PICO_CYW43_SUPPORTED)
+    // See ledInit(): LED disabled on CYW43 boards. No GPIO access at all.
+    (void)level;
+    return;
+#else
     if (led_pin < 0)
         return;
     // Write only on a change. The brake check in moveBase() calls this every
@@ -750,6 +765,7 @@ static inline void ledWrite(bool level) {
         return;
     led_level = level;
     digitalWrite(led_pin, level ? HIGH : LOW);
+#endif
 }
 
 static inline bool ledRead() {
@@ -1788,7 +1804,9 @@ void setup()
 //
 // The flash is timed rather than delayed: this runs inside the 50 Hz control
 // path, and a delay() here would stall the whole loop.
-#if defined(LED_PIN) && (LED_PIN) >= 0
+// CYW43 boards: LED disabled (see ledInit()/ledWrite()), so the wall
+// indicator must not digitalWrite() pin 64 either.
+#if defined(LED_PIN) && (LED_PIN) >= 0 && !defined(PICO_CYW43_SUPPORTED)
 #define SIM_WALL_LED
 #endif
 

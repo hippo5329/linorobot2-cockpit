@@ -753,11 +753,19 @@ public:
 // perfect simulated IMU would make the whole estimation stack look better than
 // it is on hardware.
 #ifndef SIM_IMU_GYRO_BIAS
-#define SIM_IMU_GYRO_BIAS 0.004f       // fixed gyro bias (rad/s)
+// Bias envelope, not a fixed offset: the random walk below wanders inside
+// +/- this. The board's AHRS fuses gyro-z with a magnetometer, but its
+// mag correction (gain 0.1) is slow, so a saturated bias integrates into
+// yaw for most of a run before the field pulls it back: 0.004 rad/s over
+// a ~144 s two-leg Nav2 run is up to 33 deg of yaw error (measured
+// +/-11 deg on pico2w at every envelope tried down to 0.001 rad/s --
+// the walk pins at the clamp and stays there). 0.0005 rad/s bounds the
+// same run to ~4.3 deg, inside the 9.7 deg home-heading gate.
+#define SIM_IMU_GYRO_BIAS 0.0005f      // fixed gyro bias (rad/s)
 #endif
 
 #ifndef SIM_IMU_GYRO_DRIFT
-#define SIM_IMU_GYRO_DRIFT 0.0015f     // gyro bias random walk (rad/s per sqrt(s))
+#define SIM_IMU_GYRO_DRIFT 0.001f      // gyro bias random walk (rad/s per sqrt(s))
 #endif
 
 #ifndef SIM_IMU_ACCEL_BIAS
@@ -769,7 +777,7 @@ public:
 #endif
 
 #ifndef SIM_IMU_SCALE_ERROR
-#define SIM_IMU_SCALE_ERROR 0.01f      // scale-factor error, fraction of reading
+#define SIM_IMU_SCALE_ERROR 0.01f       // scale-factor error, fraction of reading
 #endif
 
 #ifndef SIM_MAG_FIELD_T
