@@ -57,8 +57,8 @@ void Odometry::applyEnvCovariance()
 void Odometry::update(float vel_dt, float linear_vel_x, float linear_vel_y, float angular_vel_z)
 {
     float delta_heading = angular_vel_z * vel_dt; //radians
-    float cos_h = cos(heading_);
-    float sin_h = sin(heading_);
+    float cos_h = cosf(heading_);
+    float sin_h = sinf(heading_);
     float delta_x = (linear_vel_x * cos_h - linear_vel_y * sin_h) * vel_dt; //m
     float delta_y = (linear_vel_x * sin_h + linear_vel_y * cos_h) * vel_dt; //m
 
@@ -113,14 +113,25 @@ nav_msgs__msg__Odometry Odometry::getData()
     return odom_msg_;
 }
 
-const void Odometry::euler_to_quat(float roll, float pitch, float yaw, float* q) 
+const void Odometry::euler_to_quat(float roll, float pitch, float yaw, float* q)
 {
-    float cy = cos(yaw * 0.5);
-    float sy = sin(yaw * 0.5);
-    float cp = cos(pitch * 0.5);
-    float sp = sin(pitch * 0.5);
-    float cr = cos(roll * 0.5);
-    float sr = sin(roll * 0.5);
+    if (roll == 0.0f && pitch == 0.0f) {
+        // Yaw only: the general formula below reduces to this, and the
+        // sole caller (update()) always passes roll=pitch=0. Two float
+        // trig calls instead of six double ones (software FP on
+        // RP2040); moveBase 696 -> 610 us on bench hardware, pico ctrl 5 ms.
+        q[0] = cosf(yaw * 0.5f);
+        q[1] = 0.0f;
+        q[2] = 0.0f;
+        q[3] = sinf(yaw * 0.5f);
+        return;
+    }
+    float cy = cosf(yaw * 0.5f);
+    float sy = sinf(yaw * 0.5f);
+    float cp = cosf(pitch * 0.5f);
+    float sp = sinf(pitch * 0.5f);
+    float cr = cosf(roll * 0.5f);
+    float sr = sinf(roll * 0.5f);
 
     q[0] = cy * cp * cr + sy * sp * sr;
     q[1] = cy * cp * sr - sy * sp * cr;

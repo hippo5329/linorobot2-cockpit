@@ -20,7 +20,10 @@ Three independent costs stacked on the 20 ms control period:
 3. ``lino_xrce_arduino_transport_write()`` waited on
    ``availableForWrite()`` with no bound, so an unplugged host could
    hang the loop forever. It now gives up after 50 ms and reports
-   the partial count.
+   the partial count. A later pass (2026-12-24) dropped the
+   staging/``availableForWrite()`` poll entirely: ``SerialUSB::write()``
+   already drains/flushes internally, and the poll ran once per
+   42-byte framing chunk. The 50 ms bound is kept.
 
 These are source-level guards in the style of
 test_execute_every_n_ms_parens.py / test_lino_xrce_cdr.py; the
@@ -185,13 +188,40 @@ def test_transport_write_has_bounded_50ms_timeout():
     src = _read("firmware/common/lib/lino_xrce/lino_xrce_transport.cpp")
     body = _func(src, "size_t lino_xrce_arduino_transport_write",
                  "size_t lino_xrce_arduino_transport_read")
-    assert "tx_stage[4096]" in body
-    assert "availableForWrite()" in body
-    # 50 ms bound, checked on the avail <= 0 wait path, wrap-safe.
+    # Direct write: SerialUSB::write() already loops on
+    # tud_cdc_write_available() with tud_task()/flush per chunk, so
+    # the old 4096-byte staging + availableForWrite() poll (once per
+    # 42-byte framing chunk) was redundant work. No staging buffer.
+    assert "tx_stage" not in body
+    assert "ctx->stream->availableForWrite()" not in body
+    assert "ctx->stream->write(buf + sent_total, len - sent_total)" in body
+    # 50 ms bound, wrap-safe, on the short-write retry path.
     assert "millis()" in body
     assert "(int32_t)(millis() - tx_deadline_start) >= 50" in body, body
-    assert "delayMicroseconds(50)" in body
-    assert "yield();" in body
     # A timed-out / refused write reports a partial count, not a spin.
     assert "if (w == 0) break;" in body
     assert "return sent_total;" in body
+
+
+def test_pid_is_float_throughout():
+    # All PID inputs are float; double state only paid software-FP
+    # conversion on the RP2040 (no hardware FPU) every wheel/cycle.
+    hdr = _read("firmware/common/lib/pid/pid.h")
+    assert "float compute(float setpoint, float measured_value);" in hdr
+    assert "double" not in hdr
+    src = _read("firmware/common/lib/pid/pid.cpp")
+    assert "float PID::compute" in src
+    assert "double" not in src.split("float PID::compute")[1]
+
+
+def test_odometry_yaw_only_fast_path_is_float():
+    src = _read("firmware/common/lib/odometry/odometry.cpp")
+    body = _func(src, "const void Odometry::euler_to_quat", None)
+    # Yaw-only fast path (the only call site passes roll=pitch=0).
+    assert "if (roll == 0.0f && pitch == 0.0f)" in body
+    assert "q[0] = cosf(yaw * 0.5f);" in body
+    assert "q[3] = sinf(yaw * 0.5f);" in body
+    # No double trig left in update() or euler_to_quat().
+    assert "cos(heading_)" not in src and "sin(heading_)" not in src
+    assert "cos(yaw" not in body and "sin(yaw" not in body
+    assert "cosf(heading_)" in src and "sinf(heading_)" in src

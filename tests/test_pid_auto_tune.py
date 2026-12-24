@@ -185,7 +185,7 @@ def test_the_anti_windup_clamp_is_the_firmwares():
                encoding="utf-8").read()
     body = src[src.index("def simulate_closed_loop"):src.index("# What \"stable\"")]
     assert "i_max = pwm_max / abs(ki)" in body
-    assert open(PID_CPP, encoding="utf-8").read().count("i_max = limit / (double)fabs(ki_)") == 1
+    assert open(PID_CPP, encoding="utf-8").read().count("i_max = limit / fabsf(ki_)") == 1
 
 
 # --- identifying from a REAL robot ------------------------------------------

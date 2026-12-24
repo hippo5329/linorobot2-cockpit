@@ -75,50 +75,33 @@ size_t lino_xrce_arduino_transport_write(uxrCustomTransport *transport,
     }
 #endif
     if (!ctx->stream) return 0;
-    /* Serial TX through a 4096-byte staging buffer, chunked by
-     * availableForWrite(). The Pico/Pico 2 TinyUSB CDC FIFO
-     * (CFG_TUD_CDC_RX/TX_BUFSIZE) is 256 B and is compiled into the
-     * prebuilt framework-arduinopico libpico.a (_cdcd_itf is 0x248 B
-     * = 72 B overhead + 256 + 256 in both rp2040 and rp2350 libpico.a),
-     * so a tusb_config.h / -D override cannot resize it -- verified
-     * with arm-none-eabi-nm -S on firmware.elf. What this layer can
-     * do is stop handing SerialUSB::write() a whole XRCE frame and
-     * busy-waiting on its 1 s internal loop: stage up to 4096 B,
-     * write only what availableForWrite() says the (interrupt-driven
-     * USB) FIFO can take, and yield 50 us between chunks so tud_task()
-     * (called from availableForWrite()) and other tasks run. The
-     * stream here is the raw SerialUSB / HardwareSerial object
-     * (linoConsoleStream() -> raw()), whose availableForWrite() is
-     * the real FIFO free-space count, not the Stream base default. */
-    static uint8_t tx_stage[4096];
+    /* Direct write. SerialUSB::write() already loops on
+     * tud_cdc_write_available(), calling tud_task() and
+     * tud_cdc_write_flush() after every chunk, so the previous
+     * 4096-byte staging buffer + availableForWrite() poll only
+     * duplicated that work -- once per 42-byte stream-framing chunk
+     * (uxrFramingIO::wb is 42 B), i.e. ~26 redundant polls per
+     * odom+imu flash. Measured on bench hardware (pico, ctrl 5 ms, diag build):
+     * flash 3.95 ms -> 3.87 ms with the poll removed, and the
+     * remaining time is USB drain itself, not polling.
+     * The Pico/Pico 2 TinyUSB CDC FIFO (CFG_TUD_CDC_RX/TX_BUFSIZE)
+     * is 256 B and is compiled into the prebuilt
+     * framework-arduinopico libpico.a (_cdcd_itf is 0x248 B = 72 B
+     * overhead + 256 + 256 in both rp2040 and rp2350 libpico.a), so
+     * a tusb_config.h / -D override cannot resize it -- verified
+     * with arm-none-eabi-nm -S on firmware.elf. */
     size_t sent_total = 0;
     /* Bounded safety timeout for the whole write: if the host is
-     * unplugged (or the TinyUSB FIFO never drains) availableForWrite()
-     * stays 0 forever, and an unbounded wait would hang the control
-     * loop. Give up after 50 ms and report the partial count, exactly
-     * as a stream refusal (w == 0) already does. */
+     * unplugged (or the TinyUSB FIFO never drains) write() can
+     * return short forever, and an unbounded retry would hang the
+     * control loop. Give up after 50 ms and report the partial
+     * count, exactly as a stream refusal (w == 0) already does. */
     const uint32_t tx_deadline_start = millis();
     while (sent_total < len) {
-        size_t chunk = len - sent_total;
-        if (chunk > sizeof(tx_stage)) chunk = sizeof(tx_stage);
-        memcpy(tx_stage, buf + sent_total, chunk);
-        size_t staged = 0;
-        while (staged < chunk) {
-            int avail = ctx->stream->availableForWrite();
-            if (avail <= 0) {
-                if ((int32_t)(millis() - tx_deadline_start) >= 50) break;
-                delayMicroseconds(50);
-                yield();
-                continue;
-            }
-            size_t want = chunk - staged;
-            if ((size_t)avail < want) want = (size_t)avail;
-            size_t w = ctx->stream->write(tx_stage + staged, want);
-            if (w == 0) break; /* stream refused: report partial, do not spin */
-            staged += w;
-        }
-        sent_total += staged;
-        if (staged < chunk) break;
+        size_t w = ctx->stream->write(buf + sent_total, len - sent_total);
+        if (w == 0) break; /* stream refused: report partial, do not spin */
+        sent_total += w;
+        if (sent_total < len && (int32_t)(millis() - tx_deadline_start) >= 50) break;
     }
     return sent_total;
 }

@@ -29,10 +29,14 @@ PID::PID(float min_val, float max_val, float kp, float ki, float kd, float deadz
 {
 }
 
-double PID::compute(float setpoint, float measured_value)
+// float throughout: every input (setpoint, measured, gains, rails) is
+// already float, and the RP2040 has no hardware FPU, so the double
+// state only paid software-FP conversion on every wheel every cycle
+// (moveBase 696 -> 645 us on bench hardware, pico ctrl 5 ms diag build).
+float PID::compute(float setpoint, float measured_value)
 {
-    double error;
-    double pid;
+    float error;
+    float pid;
 
     error = setpoint - measured_value;
     integral_ += error;
@@ -63,8 +67,8 @@ double PID::compute(float setpoint, float measured_value)
     // the exit immediate.
     if (ki_ != 0.0f)
     {
-        const double limit = fmax(fabs((double)max_val_), fabs((double)min_val_));
-        const double i_max = limit / (double)fabs(ki_);
+        const float limit = fmaxf(fabsf(max_val_), fabsf(min_val_));
+        const float i_max = limit / fabsf(ki_);
         if (integral_ > i_max)  integral_ = i_max;
         if (integral_ < -i_max) integral_ = -i_max;
     }
@@ -98,11 +102,11 @@ double PID::compute(float setpoint, float measured_value)
     // across zero.
     if (deadzone_ > 0.0f && fabs(setpoint) > 0.5f)
     {
-        const double rail = (pid > 0.0) ? (double)max_val_ : -(double)min_val_;
-        if (rail > deadzone_ && pid * setpoint > 0.0)
+        const float rail = (pid > 0.0f) ? max_val_ : -min_val_;
+        if (rail > deadzone_ && pid * setpoint > 0.0f)
         {
-            const double mag = deadzone_ + fabs(pid) * (rail - deadzone_) / rail;
-            pid = (pid > 0.0) ? mag : -mag;
+            const float mag = deadzone_ + fabsf(pid) * (rail - deadzone_) / rail;
+            pid = (pid > 0.0f) ? mag : -mag;
         }
     }
 

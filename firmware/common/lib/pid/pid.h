@@ -22,7 +22,7 @@ class PID
     public:
         // deadzone: the PWM below which the motor does not turn under load (0 = none).
         PID(float min_val, float max_val, float kp, float ki, float kd, float deadzone = 0.0f);
-        double compute(float setpoint, float measured_value);
+        float compute(float setpoint, float measured_value);
         void updateConstants(float kp, float ki, float kd);
 
     private:
@@ -32,9 +32,9 @@ class PID
         float ki_;
         float kd_;
         float deadzone_;
-        double integral_;
-        double derivative_;
-        double prev_error_;
+        float integral_;
+        float derivative_;
+        float prev_error_;
 };
 
 #endif

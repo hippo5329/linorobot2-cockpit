@@ -50,10 +50,16 @@ def test_transport_read_has_no_delay_1_poll():
     assert "if (timeout <= 0)" in src
 
 
-def test_transport_write_stages_4096_through_available_for_write():
+def test_transport_write_is_direct_with_50ms_bound():
+    # Superseded the 4096-byte staging + availableForWrite() poll
+    # (2026-12-24): SerialUSB::write() already drains/flushes
+    # internally, so the poll only duplicated work per 42-byte
+    # framing chunk. The 50 ms bound and partial-count return stay.
     src = _read("firmware/common/lib/lino_xrce/lino_xrce_transport.cpp")
-    assert "tx_stage[4096]" in src
-    assert "availableForWrite()" in src
+    assert "tx_stage" not in src
+    assert "ctx->stream->availableForWrite()" not in src
+    assert "ctx->stream->write(buf + sent_total, len - sent_total)" in src
+    assert "(int32_t)(millis() - tx_deadline_start) >= 50" in src
 
 
 def test_spin_wait_ms_returns_zero_below_one_ms():
