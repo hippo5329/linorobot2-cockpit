@@ -650,7 +650,7 @@ def launch_setup(context, *args, **kwargs):
                 "'", LaunchConfiguration("micro_ros"), "'.lower() in ('true','1','yes') and ",
                 "True" if not no_board else "False"])),
             cmd=agent_rt_prefix() + agent_cmd() + micro_ros_args,
-            name="micro_ros_agent",
+            name="micro_xrce_agent",
             output="screen",
             # Respawn, for two reasons. An agent that dies mid-run -- a yanked
             # tty, a crash -- otherwise leaves the whole stack headless with no

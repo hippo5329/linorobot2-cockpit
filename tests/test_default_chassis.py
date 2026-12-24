@@ -205,8 +205,19 @@ def test_slam_starts_from_a_known_pose():
     assert "pgrep" not in step and "os.kill" not in step, "no process is killed by name or pid"
     assert "if not is_real and args.pose_reset" in pipe, "a real base must never be touched"
     launch = open(os.path.join(REPO_ROOT, "launchers", "bringup.launch.py")).read()
-    agent = launch[launch.index('name="micro_ros_agent"'):][:1400]
+    agent = launch[launch.index('name="micro_xrce_agent"'):][:1400]
     assert "respawn=True" in agent, "an agent that dies mid-run still comes back"
+
+
+def test_agent_launch_node_is_micro_xrce_agent():
+    """The launch node label is micro_xrce_agent, not the legacy
+    micro_ros_agent package name. The command itself is unchanged:
+    `ros2 run micro_ros_agent micro_ros_agent` still starts the
+    (legacy) agent binary on images that have it."""
+    launch = open(os.path.join(REPO_ROOT, "launchers", "bringup.launch.py")).read()
+    assert 'name="micro_xrce_agent"' in launch
+    assert 'name="micro_ros_agent"' not in launch
+    assert 'return ["ros2", "run", "micro_ros_agent", "micro_ros_agent"]' in launch
 
 
 def test_the_generated_bare_config_is_the_default_chassis():
