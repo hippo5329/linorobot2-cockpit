@@ -8,6 +8,7 @@ containers. Also checks the dump's Twist/TwistStamped round-trip.
 
 Env overrides:
   XRCE_NATIVE_PREFIX  installed Micro-CDR prefix (default ~/scratch/xrce-native/prefix)
+  MICROCDR_PREFIX     alias for XRCE_NATIVE_PREFIX (takes precedence when set)
   XRCE_NATIVE_DUMP    prebuilt dump binary (default: built into a temp dir)
   XRCE_NATIVE_DISTROS comma list, default jazzy,lyrical,rolling
   XRCE_NATIVE_NO_DOCKER=1  skip container legs (host rclpy only, if present)
@@ -23,7 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DUMP_SRC = ROOT / "firmware/common/lib/lino_xrce/tests/lino_xrce_cdr_dump.c"
 MSGS_C = ROOT / "firmware/common/lib/lino_xrce/lino_xrce_msgs.c"
 MSGS_H_DIR = ROOT / "firmware/common/lib/lino_xrce"
-PREFIX = Path(os.environ.get("XRCE_NATIVE_PREFIX", Path.home() / "scratch/xrce-native/prefix"))
+PREFIX = Path(os.environ.get("MICROCDR_PREFIX") or os.environ.get(
+    "XRCE_NATIVE_PREFIX", Path.home() / "scratch/xrce-native/prefix"))
 DISTROS = os.environ.get("XRCE_NATIVE_DISTROS", "jazzy,lyrical,rolling").split(",")
 
 RCLPY_SCRIPT = r'''
@@ -184,13 +186,23 @@ def build_dump(tmp_path):
     exe = os.environ.get("XRCE_NATIVE_DUMP")
     if exe:
         return Path(exe)
+    # libmicrocdr.a is a dev-box artifact, not in the repo: CI containers
+    # have no ~/scratch/xrce-native/prefix (and run as root, so the
+    # default resolves to /root/scratch/...). Skip cleanly instead of
+    # failing the whole checks job on a missing external prefix.
+    if not (PREFIX / "lib/libmicrocdr.a").is_file() or not (PREFIX / "include/ucdr/microcdr.h").is_file():
+        pytest.skip(f"Micro-CDR prefix not present: {PREFIX} "
+                    f"(set MICROCDR_PREFIX or XRCE_NATIVE_PREFIX to an installed prefix)")
     out = tmp_path / "lino_xrce_cdr_dump"
-    subprocess.run(
+    r = subprocess.run(
         ["gcc", "-std=c99", "-Wall", "-Wextra",
          "-I", str(MSGS_H_DIR), "-I", str(PREFIX / "include"),
          str(MSGS_C), str(DUMP_SRC), str(PREFIX / "lib/libmicrocdr.a"),
          "-o", str(out)],
-        check=True, capture_output=True, text=True)
+        capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.fail(f"gcc failed building lino_xrce_cdr_dump (prefix {PREFIX}):\n"
+                    f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}")
     return out
 
 

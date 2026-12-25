@@ -238,8 +238,12 @@ jobs:
             cockpit-ci:${{ matrix.distro }} -lc '
               set -eo pipefail
               source /opt/ros/${ROS_DISTRO}/setup.bash
-              source /uros_ws/install/setup.bash
               source /opt/lino_ws/setup.bash
+              # xrce-native: MicroXRCEAgent is a standalone binary installed
+              # to /usr/local/bin by the Dockerfile; no legacy workspace.
+              command -v MicroXRCEAgent >/dev/null || { echo "::error::MicroXRCEAgent not found on PATH"; exit 1; }
+              MicroXRCEAgent --help >/dev/null || { echo "::error::MicroXRCEAgent --help failed"; exit 1; }
+              echo "OK: MicroXRCEAgent present on ${ROS_DISTRO}"
               export COCKPIT_CONFIG_DIR=/tmp/ci-cfg
               mkdir -p "$COCKPIT_CONFIG_DIR"
               python3 /ws/scripts/gen_bare_config.py sim -o "$COCKPIT_CONFIG_DIR/bare_sim_config.yaml"

@@ -171,14 +171,17 @@ int main(void) {
 }
 ''')
     exe = tmp_path / "single_pass_harness"
-    subprocess.run(
+    r = subprocess.run(
         ["gcc", "-std=c99", "-Wall", "-Wextra",
          "-I", os.path.join(ROOT, "firmware/common/lib/lino_xrce"),
          "-I", str(PREFIX / "include"),
          str(tmp_path / "single_pass_harness.c"),
          os.path.join(ROOT, "firmware/common/lib/lino_xrce/lino_xrce_msgs.c"),
          str(PREFIX / "lib/libmicrocdr.a"), "-o", str(exe)],
-        check=True, capture_output=True, text=True)
+        capture_output=True, text=True)
+    if r.returncode != 0:
+        pytest.fail(f"gcc failed building single_pass_harness (prefix {PREFIX}):\n"
+                    f"stdout:\n{r.stdout}\nstderr:\n{r.stderr}")
     out = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
     assert out.count(" OK ") == 5, out
     assert "BYTES DIFFER" not in out and "ERROR" not in out, out
