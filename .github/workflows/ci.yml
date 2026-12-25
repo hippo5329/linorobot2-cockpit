@@ -322,6 +322,165 @@ jobs:
               echo "SIM_MCU_SLAM_NAV2_OK distro=${ROS_DISTRO}"
             '
 
+  # The release pipeline builds the robot image for arm64 natively
+  # (ubuntu-24.04-arm), but CI only built it for amd64 -- an arm64-only break
+  # (a Dockerfile stage that compiles on x86 but not on the Raspberry Pi 5 /
+  # Jetson targets) stayed invisible until a release. This job is the same
+  # build and the same Sim MCU SLAM/Nav2 smoke test, on the arm64 runner,
+  # with its own cache scopes.
+  docker-arm64:
+    name: Docker robot image + Sim MCU smoke (${{ matrix.distro }}, arm64)
+    runs-on: ubuntu-24.04-arm
+    # A cold arm64 image build + load + smoke test can exceed 45 min on hosted
+    # runners when the buildx cache is cold or evicted.
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      # One buildx + Sim MCU SLAM/Nav2 container at a time, same as the amd64
+      # job above.
+      max-parallel: 1
+      matrix:
+        distro: [jazzy, lyrical, rolling]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage the sibling ROS package (LD19 driver)
+        run: bash scripts/prepare_docker_vendor.sh
+      # Same registry-mirror plumbing as the amd64 job above: buildkit runs in
+      # its own container and only sees a pull-through cache through this
+      # config; unset on GitHub, where this is a no-op.
+      - name: Point buildkit at the registry cache, where there is one
+        id: buildkitd
+        run: |
+          if [ -z "${REGISTRY_MIRROR:-}" ]; then
+            echo "config=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          host=${REGISTRY_MIRROR#*://}
+          {
+            echo "config<<BUILDKITD_EOF"
+            echo "[registry.\"docker.io\"]"
+            echo "  mirrors = [\"$host\"]"
+            echo "[registry.\"$host\"]"
+            echo "  http = true"
+            echo "BUILDKITD_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "buildkit will pull docker.io through $host"
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+          buildkitd-config-inline: ${{ steps.buildkitd.outputs.config }}
+      # Native arm64 build, never QEMU: this Dockerfile compiles picotool,
+      # MicroXRCEAgent and the native sim_base_node host firmware, which are
+      # hours under emulation.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/arm64
+          push: false
+          load: true
+          tags: cockpit-ci:${{ matrix.distro }}-arm64
+          build-args: |
+            ROS_DISTRO=${{ matrix.distro }}
+            LINO_GIT_REV=${{ github.sha }}
+          cache-from: |
+            type=gha,scope=robot-ci-${{ matrix.distro }}-arm64
+            type=gha,scope=robot-${{ matrix.distro }}-arm64
+          cache-to: type=gha,mode=max,scope=robot-ci-${{ matrix.distro }}-arm64
+      - name: Sim MCU (firmware) + SLAM + Nav2 smoke test
+        run: |
+          docker run --rm --network none \
+            -e ROS_DISTRO=${{ matrix.distro }} \
+            -e ROS_DOMAIN_ID=99 \
+            -e ROS_LOCALHOST_ONLY=1 \
+            --entrypoint bash \
+            cockpit-ci:${{ matrix.distro }}-arm64 -lc '
+              set -eo pipefail
+              source /opt/ros/${ROS_DISTRO}/setup.bash
+              source /opt/lino_ws/setup.bash
+              # xrce-native: MicroXRCEAgent is a standalone binary installed
+              # to /usr/local/bin by the Dockerfile; no legacy workspace.
+              command -v MicroXRCEAgent >/dev/null || { echo "::error::MicroXRCEAgent not found on PATH"; exit 1; }
+              test -x "$(command -v MicroXRCEAgent)" || { echo "::error::MicroXRCEAgent is not executable"; exit 1; }
+              echo "OK: MicroXRCEAgent present on ${ROS_DISTRO}"
+              export COCKPIT_CONFIG_DIR=/tmp/ci-cfg
+              mkdir -p "$COCKPIT_CONFIG_DIR"
+              python3 /ws/scripts/gen_bare_config.py sim -o "$COCKPIT_CONFIG_DIR/bare_sim_config.yaml"
+
+              PIDS=()
+              cleanup() {
+                for p in "${PIDS[@]}"; do kill -TERM "$p" 2>/dev/null || true; done
+                sleep 1
+                for p in "${PIDS[@]}"; do kill -KILL "$p" 2>/dev/null || true; done
+              }
+              trap cleanup EXIT
+
+              wait_topic() {
+                local topic="$1" deadline=$(( $(date +%s) + 45 ))
+                while [ "$(date +%s)" -lt "$deadline" ]; do
+                  if timeout 10 ros2 topic echo --once "$topic" >/dev/null 2>&1; then
+                    echo "OK: $topic published on ${ROS_DISTRO}"
+                    return 0
+                  fi
+                  sleep 1
+                done
+                return 1
+              }
+
+              ros2 launch linorobot2_cockpit bringup.launch.py \
+                distro:=${ROS_DISTRO} \
+                config_file:="$COCKPIT_CONFIG_DIR/bare_sim_config.yaml" \
+                controller:=sim > /tmp/bringup.log 2>&1 &
+              PIDS+=($!)
+
+              for topic in /odom/unfiltered /odom /imu/data /scan; do
+                if ! wait_topic "$topic"; then
+                  echo "::error::Sim MCU bringup failed on ${ROS_DISTRO}: no message on $topic within 45s"
+                  tail -n 120 /tmp/bringup.log
+                  exit 1
+                fi
+              done
+
+              # Prove the compiled C++ firmware ran (not the Python sim_base fallback).
+              if ! grep -q "sim_mcu_firmware" /tmp/bringup.log; then
+                echo "::error::sim_mcu_firmware did not launch on ${ROS_DISTRO}"
+                tail -n 120 /tmp/bringup.log
+                exit 1
+              fi
+
+              ros2 launch linorobot2_cockpit slam.launch.py > /tmp/slam.log 2>&1 &
+              PIDS+=($!)
+              if ! wait_topic /map; then
+                echo "::error::SLAM failed on ${ROS_DISTRO}: no /map within 45s"
+                tail -n 120 /tmp/slam.log
+                exit 1
+              fi
+
+              ros2 launch linorobot2_cockpit nav2.launch.py \
+                distro:=${ROS_DISTRO} > /tmp/nav2.log 2>&1 &
+              PIDS+=($!)
+              deadline=$(( $(date +%s) + 60 ))
+              while [ "$(date +%s)" -lt "$deadline" ]; do
+                grep -q "Managed nodes are active" /tmp/nav2.log 2>/dev/null && break
+                sleep 1
+              done
+              if ! grep -q "Managed nodes are active" /tmp/nav2.log 2>/dev/null; then
+                echo "::error::Nav2 failed to activate managed nodes on ${ROS_DISTRO}"
+                tail -n 80 /tmp/nav2.log
+                exit 1
+              fi
+              echo "OK: Nav2 managed nodes active on ${ROS_DISTRO}"
+
+              if ! python3 -u /ws/scripts/test_nav2_goal.py --require-goal --timeout 120; then
+                echo "::error::Nav2 Sim MCU goal failed on ${ROS_DISTRO}"
+                echo "=== bringup.log (tail) ==="; tail -n 60 /tmp/bringup.log
+                echo "=== slam.log (tail) ==="; tail -n 60 /tmp/slam.log
+                echo "=== nav2.log (tail) ==="; tail -n 80 /tmp/nav2.log
+                exit 1
+              fi
+              echo "SIM_MCU_SLAM_NAV2_OK distro=${ROS_DISTRO}"
+            '
+
   firmware:
     name: Firmware ${{ matrix.env }}
     runs-on: ubuntu-24.04
