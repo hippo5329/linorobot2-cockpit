@@ -383,7 +383,8 @@ RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
             ros-${ROS_DISTRO}-test-msgs ros-${ROS_DISTRO}-twist-mux ros-${ROS_DISTRO}-xacro \
             ros-${ROS_DISTRO}-rviz-common ros-${ROS_DISTRO}-rviz-default-plugins \
             ros-${ROS_DISTRO}-rviz-rendering ros-${ROS_DISTRO}-interactive-markers \
-            ros-${ROS_DISTRO}-pcl-conversions ros-${ROS_DISTRO}-pcl-ros \
+            ros-${ROS_DISTRO}-pcl-conversions \
+     && (apt-get install -y --no-install-recommends ros-${ROS_DISTRO}-pcl-ros || true) \
      && mkdir -p /opt/nav2_ws/src \
      && cd /opt/nav2_ws/src \
      && (git clone --depth 1 -b ${ROS_DISTRO} https://github.com/ros-navigation/navigation2.git navigation2 \
