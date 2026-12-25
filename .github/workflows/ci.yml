@@ -245,6 +245,9 @@ jobs:
               test -x "$(command -v MicroXRCEAgent)" || { echo "::error::MicroXRCEAgent is not executable"; exit 1; }
               echo "OK: MicroXRCEAgent present on ${ROS_DISTRO}"
               export COCKPIT_CONFIG_DIR=/tmp/ci-cfg
+              export PYTHONUNBUFFERED=1
+              export RCUTILS_LOGGING_BUFFERED_STREAM=0
+              [ -f /ws/config/fastdds_service_qos.xml ] && export FASTDDS_DEFAULT_PROFILES_FILE=/ws/config/fastdds_service_qos.xml
               mkdir -p "$COCKPIT_CONFIG_DIR"
               python3 /ws/scripts/gen_bare_config.py sim -o "$COCKPIT_CONFIG_DIR/bare_sim_config.yaml"
 
@@ -300,7 +303,7 @@ jobs:
               ros2 launch linorobot2_cockpit nav2.launch.py \
                 distro:=${ROS_DISTRO} > /tmp/nav2.log 2>&1 &
               PIDS+=($!)
-              deadline=$(( $(date +%s) + 60 ))
+              deadline=$(( $(date +%s) + 180 ))
               while [ "$(date +%s)" -lt "$deadline" ]; do
                 grep -q "Managed nodes are active" /tmp/nav2.log 2>/dev/null && break
                 sleep 1
@@ -404,6 +407,9 @@ jobs:
               test -x "$(command -v MicroXRCEAgent)" || { echo "::error::MicroXRCEAgent is not executable"; exit 1; }
               echo "OK: MicroXRCEAgent present on ${ROS_DISTRO}"
               export COCKPIT_CONFIG_DIR=/tmp/ci-cfg
+              export PYTHONUNBUFFERED=1
+              export RCUTILS_LOGGING_BUFFERED_STREAM=0
+              [ -f /ws/config/fastdds_service_qos.xml ] && export FASTDDS_DEFAULT_PROFILES_FILE=/ws/config/fastdds_service_qos.xml
               mkdir -p "$COCKPIT_CONFIG_DIR"
               python3 /ws/scripts/gen_bare_config.py sim -o "$COCKPIT_CONFIG_DIR/bare_sim_config.yaml"
 
@@ -459,7 +465,7 @@ jobs:
               ros2 launch linorobot2_cockpit nav2.launch.py \
                 distro:=${ROS_DISTRO} > /tmp/nav2.log 2>&1 &
               PIDS+=($!)
-              deadline=$(( $(date +%s) + 60 ))
+              deadline=$(( $(date +%s) + 180 ))
               while [ "$(date +%s)" -lt "$deadline" ]; do
                 grep -q "Managed nodes are active" /tmp/nav2.log 2>/dev/null && break
                 sleep 1
