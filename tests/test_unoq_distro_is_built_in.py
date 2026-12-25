@@ -38,7 +38,7 @@ def test_build_sh_takes_no_distro_and_no_module():
     assert "micro_ros_zephyr_module" not in b
     assert "microros_lyrical" not in b
     assert "xrce_pins.env" in b
-    assert "UXRCE_CLIENT_REF" in b and "MICRO_CDR_REF" in b
+    assert "UXRCE_CLIENT_REPO" in b and "MICRO_CDR_REPO" in b
     assert "gen_firmware_header.py" in b and "--distro" not in b
 
 

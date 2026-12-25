@@ -44,8 +44,8 @@ RUN git clone --depth 1 -b "${PICOTOOL_VERSION}" https://github.com/raspberrypi/
 # ---------------------------------------------------------------------------
 # Stage 1b — MicroXRCEAgent, native CMake build (Phase 3).
 #
-# eProsima/Micro-XRCE-DDS-Agent at the SHA pinned in firmware/xrce_pins.env
-# (UXRCE_AGENT_REF), built with its superbuild (Fast-CDR / Fast-DDS /
+# eProsima/Micro-XRCE-DDS-Agent at upstream default-branch HEAD (repo from
+# firmware/xrce_pins.env), built with its superbuild (Fast-CDR / Fast-DDS /
 # Micro-CDR / Micro-XRCE-DDS-Client / spdlog from source) and installed to
 # /usr/local. No ROS 2 setup, no colcon, no micro_ros_msgs: the agent is a
 # standalone binary, `MicroXRCEAgent udp4 -p <port>` /
@@ -63,8 +63,7 @@ RUN if [ -n "$APT_PROXY" ]; then echo "Acquire::http::Proxy \"$APT_PROXY\";" > /
     && rm -rf /var/lib/apt/lists/*
 COPY firmware/xrce_pins.env /src/firmware/xrce_pins.env
 RUN set -a; . /src/firmware/xrce_pins.env; set +a; \
-    git clone -q "$UXRCE_AGENT_REPO" /opt/Micro-XRCE-DDS-Agent \
- && git -C /opt/Micro-XRCE-DDS-Agent checkout -q "$UXRCE_AGENT_REF" \
+    git clone --depth 1 -q "$UXRCE_AGENT_REPO" /opt/Micro-XRCE-DDS-Agent \
  && cmake -S /opt/Micro-XRCE-DDS-Agent -B /opt/Micro-XRCE-DDS-Agent/build \
         -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_BUILD_TYPE=Release \
         -DUAGENT_SUPERBUILD=ON -DUAGENT_BUILD_TESTS=OFF \
@@ -79,7 +78,7 @@ RUN set -a; . /src/firmware/xrce_pins.env; set +a; \
 #
 # firmware/host/native builds src/main.cpp and every firmware library,
 # unmodified, with -DLINO_XRCE_NATIVE against lino_xrce (Micro-XRCE-DDS-Client
-# + Micro-CDR only, pinned in firmware/xrce_pins.env) into ONE
+# + Micro-CDR only, repos from firmware/xrce_pins.env) into ONE
 # distro-independent `sim_base_node` binary: a UDP4 client of
 # MicroXRCEAgent, exactly as an ESP32 on Wi-Fi is. No colcon, no
 # hosturos_ws, no rcl/rclc/rmw. scripts/host_firmware.py and
@@ -97,12 +96,12 @@ RUN if [ -n "$APT_PROXY" ]; then echo "Acquire::http::Proxy \"$APT_PROXY\";" > /
 COPY firmware /src/firmware
 COPY scripts /src/scripts
 COPY config /src/config
-# Micro-CDR + Micro-XRCE-DDS-Client at the pinned SHAs, built once here.
+# Micro-CDR + Micro-XRCE-DDS-Client at upstream HEAD, built once here.
 RUN set -a; . /src/firmware/xrce_pins.env; set +a; \
-    for spec in "MICRO_CDR $MICRO_CDR_REPO $MICRO_CDR_REF /opt/micro-cdr" \
-                "UXRCE_CLIENT $UXRCE_CLIENT_REPO $UXRCE_CLIENT_REF /opt/xrce-client"; do \
-        set -- $spec; repo=$2; ref=$3; dest=$4; \
-        git clone -q "$repo" "$dest" && git -C "$dest" checkout -q "$ref"; \
+    for spec in "MICRO_CDR $MICRO_CDR_REPO /opt/micro-cdr" \
+                "UXRCE_CLIENT $UXRCE_CLIENT_REPO /opt/xrce-client"; do \
+        set -- $spec; repo=$2; dest=$3; \
+        git clone --depth 1 -q "$repo" "$dest"; \
     done \
  && cmake -S /opt/micro-cdr -B /opt/micro-cdr/build -DCMAKE_INSTALL_PREFIX=/opt/microcdr \
         -DCMAKE_BUILD_TYPE=Release -DUCDR_ISOLATED_INSTALL=OFF \

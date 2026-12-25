@@ -1,8 +1,8 @@
 """PlatformIO pre-script: build Micro-XRCE-DDS-Client + Micro-CDR natively.
 
-Replaces micro_ros_platformio. Reads the pinned SHAs from
-firmware/xrce_pins.env, fetches the two repos into
-firmware/.pio/xrce-native-src/ (once per SHA), generates
+Replaces micro_ros_platformio. Reads the repo URLs from
+firmware/xrce_pins.env and clones the two repos at upstream HEAD into
+firmware/.pio/xrce-native-src/ (once), generates
 uxr/client/config.h for a custom-transport-only client
 (UCLIENT_PROFILE_CUSTOM_TRANSPORT=1, UCLIENT_PROFILE_DISCOVERY=0,
 UCLIENT_PROFILE_STREAM_FRAMING=1, MTU 1024), compiles the client + CDR
@@ -42,22 +42,22 @@ def _run(cmd, cwd=None):
     subprocess.run(cmd, cwd=cwd, check=True)
 
 
-def _fetch(repo, ref, dest):
+def _fetch(repo, dest):
     if os.path.isdir(os.path.join(dest, ".git")):
-        try:
-            head = subprocess.run(["git", "-C", dest, "rev-parse", "HEAD"],
-                                  capture_output=True, text=True).stdout.strip()
-            if head.startswith(ref):
-                return
-        except Exception:
-            pass
+        return
     if os.path.isdir(dest):
         subprocess.run(["rm", "-rf", dest])
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    # Full clone: a short SHA is not a fetchable ref, and the pinned SHA
-    # is no longer upstream HEAD.
-    _run(["git", "clone", "-q", repo, dest])
-    _run(["git", "-C", dest, "checkout", "-q", ref])
+    _run(["git", "clone", "--depth", "1", "-q", repo, dest])
+
+
+def _short_sha(dest):
+    try:
+        sha = subprocess.run(["git", "-C", dest, "rev-parse", "--short", "HEAD"],
+                             capture_output=True, text=True).stdout.strip()
+    except Exception:
+        return "unknown"
+    return sha or "unknown"
 
 
 def _version(client_dir):
@@ -204,8 +204,8 @@ def main():
     pins = _pins()
     client_dir = os.path.join(SRC_ROOT, "xrce-client")
     cdr_dir = os.path.join(SRC_ROOT, "micro-cdr")
-    _fetch(pins["UXRCE_CLIENT_REPO"], pins["UXRCE_CLIENT_REF"], client_dir)
-    _fetch(pins["MICRO_CDR_REPO"], pins["MICRO_CDR_REF"], cdr_dir)
+    _fetch(pins["UXRCE_CLIENT_REPO"], client_dir)
+    _fetch(pins["MICRO_CDR_REPO"], cdr_dir)
     _generate_config(client_dir)
     _generate_cdr_config(cdr_dir)
     cc, ar, extra_flags = _toolchain()
@@ -222,7 +222,7 @@ def main():
         LIBPATH=[BUILD_ROOT],
         LIBS=["microxrcedds_client", "microcdr"],
     )
-    print(f"[xrce-native] client {pins['UXRCE_CLIENT_REF']} + cdr {pins['MICRO_CDR_REF']} linked")
+    print(f"[xrce-native] client {_short_sha(client_dir)} + cdr {_short_sha(cdr_dir)} linked")
 
 
 try:

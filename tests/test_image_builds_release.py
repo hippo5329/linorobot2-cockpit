@@ -27,7 +27,7 @@ def test_the_lino_ws_build_is_release():
 def test_every_colcon_build_is_release_except_the_agent():
     """Every remaining colcon build is Release. The agent is no longer a
     colcon build at all (Phase 3): the xrce-agent stage builds
-    MicroXRCEAgent with plain CMake at the pinned SHA."""
+    MicroXRCEAgent with plain CMake at upstream HEAD."""
     builds = [b for b in _colcon_builds() if "FAILED" not in b]
     assert not any("micro_ros_agent" in b for b in builds), builds
     assert len(builds) >= 3, builds
@@ -36,7 +36,7 @@ def test_every_colcon_build_is_release_except_the_agent():
     df = open(os.path.join(ROOT, "docker", "Dockerfile")).read()
     stage = df[df.index("AS xrce-agent"):df.index("AS hostfw")]
     assert "Micro-XRCE-DDS-Agent" in stage and "CMAKE_BUILD_TYPE=Release" in stage
-    assert "UXRCE_AGENT_REF" in stage
+    assert "UXRCE_AGENT_REPO" in stage
 
 
 def test_the_host_micro_ros_client_libraries_are_release():

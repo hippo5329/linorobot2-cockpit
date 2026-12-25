@@ -4,7 +4,7 @@
 #
 #   firmware/zephyr/unoq/build.sh [workdir]   default workdir: ./zephyr-work
 #
-# One distro-independent binary: Micro-XRCE-DDS-Client + Micro-CDR (pinned in
+# One distro-independent binary: Micro-XRCE-DDS-Client + Micro-CDR (repos from
 # firmware/xrce_pins.env) over the lpuart1 CustomTransport, FW_ROS_DISTRO
 # "native". /cmd_vel Twist vs TwistStamped is chosen at run time from the env
 # block's `stamped_cmd_vel`, so the same image serves Jazzy, Lyrical and
@@ -44,26 +44,23 @@ python3 "$HERE/../../../scripts/gen_firmware_header.py" --mcu unoq --no-embed-se
 REV=${FW_GIT_REV:-$(git -C "$HERE" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)}   # from the caller when the tree is a copy
 EXTRA_CMAKE="-DFIRMWARE_ROOT=/work/firmware -DLINO_HEADER=/work/unoq_header.h -DLINO_LIBDEPS=/work/libdeps -DFW_GIT_REV=$REV ${LINO_EXTRA_CMAKE:-}"
 
-# Pinned eProsima sources (firmware/xrce_pins.env is the single source of
-# truth; the same pins firmware/common/xrce_native.py uses for PlatformIO).
-# Reuse a checkout only when its HEAD is the pinned SHA.
-fetch_pinned() {  # <repo> <ref> <dest>
-  if [ -d "$3/.git" ] && git -C "$3" rev-parse HEAD 2>/dev/null | grep -q "^$2"; then
+# eProsima sources at upstream HEAD (firmware/xrce_pins.env is the single
+# source of truth; the same repos firmware/common/xrce_native.py clones for
+# PlatformIO). Reuse an existing checkout as-is.
+fetch_repo() {  # <repo> <dest>
+  if [ -d "$2/.git" ]; then
     return 0
   fi
-  rm -rf "$3"
-  git clone -q "$1" "$3"
-  git -C "$3" checkout -q "$2"
+  rm -rf "$2"
+  git clone --depth 1 -q "$1" "$2"
 }
 PINS="$HERE/../../../firmware/xrce_pins.env"
 UXRCE_REPO=$(sed -n 's/^UXRCE_CLIENT_REPO=//p' "$PINS")
-UXRCE_REF=$(sed -n 's/^UXRCE_CLIENT_REF=//p' "$PINS")
 CDR_REPO=$(sed -n 's/^MICRO_CDR_REPO=//p' "$PINS")
-CDR_REF=$(sed -n 's/^MICRO_CDR_REF=//p' "$PINS")
-[ -n "$UXRCE_REPO" ] && [ -n "$UXRCE_REF" ] && [ -n "$CDR_REPO" ] && [ -n "$CDR_REF" ] \
+[ -n "$UXRCE_REPO" ] && [ -n "$CDR_REPO" ] \
   || { echo "could not read pins from $PINS" >&2; exit 2; }
-fetch_pinned "$UXRCE_REPO" "$UXRCE_REF" "$WORK/xrce-client"
-fetch_pinned "$CDR_REPO" "$CDR_REF" "$WORK/micro-cdr"
+fetch_repo "$UXRCE_REPO" "$WORK/xrce-client"
+fetch_repo "$CDR_REPO" "$WORK/micro-cdr"
 EXTRA_CMAKE="$EXTRA_CMAKE -DXRCE_CLIENT_ROOT=/work/xrce-client -DMICRO_CDR_ROOT=/work/micro-cdr"
 
 MOUNT="$WORK"
