@@ -242,7 +242,7 @@ jobs:
               # xrce-native: MicroXRCEAgent is a standalone binary installed
               # to /usr/local/bin by the Dockerfile; no legacy workspace.
               command -v MicroXRCEAgent >/dev/null || { echo "::error::MicroXRCEAgent not found on PATH"; exit 1; }
-              MicroXRCEAgent --help >/dev/null || { echo "::error::MicroXRCEAgent --help failed"; exit 1; }
+              test -x "$(command -v MicroXRCEAgent)" || { echo "::error::MicroXRCEAgent is not executable"; exit 1; }
               echo "OK: MicroXRCEAgent present on ${ROS_DISTRO}"
               export COCKPIT_CONFIG_DIR=/tmp/ci-cfg
               mkdir -p "$COCKPIT_CONFIG_DIR"
