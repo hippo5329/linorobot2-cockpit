@@ -72,12 +72,11 @@ def env(config_file: str, agent_port: int = 8888, lidar_port: int = 8889, world=
     """
     e = mcu_env.env_from_config(config_file, cockpit_paths.secrets_path(), "127.0.0.1")
     mcu_env.apply_sensor_mode(e, "sim", config_file, holds_map=bool(world and world[0]))
-    # Single native binary: resolve `stamped_cmd_vel: auto` at run time from
-    # the ROS distro this process runs in (jazzy/humble/iron -> Twist, else
-    # TwistStamped), unless the config already pinned it explicitly.
-    if "stamped_cmd_vel" not in e:
-        e["stamped_cmd_vel"] = "0" if os.environ.get("ROS_DISTRO", "").strip().lower() in (
-            "humble", "iron", "jazzy") else "1"
+    # Single native binary, unified stamped contract: `auto` writes no
+    # `stamped_cmd_vel` key at all -- the firmware defaults to stamped
+    # (TwistStamped on /cmd_vel, plain Twist on /cmd_vel_unstamped) on every
+    # distro, so the env block is identical across jazzy/lyrical/rolling.
+    # An explicit config pin already present in `e` is left untouched.
     e.update({
         # The stack's own domain: the robot's `domain_id`, else this process's
         # ROS_DOMAIN_ID (cockpit_paths.robot_domain_id, which mcu_env already

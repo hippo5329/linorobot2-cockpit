@@ -271,8 +271,9 @@ def robot_radius(params: dict, given: float = None) -> float:
 # ---- ROS ----
 
 def _cmd_type(node, topic: str, stamped):
-    """Twist or TwistStamped: what the board subscribes to, else by distro (TwistStamped
-    from kilted on), unless --stamped / --unstamped says."""
+    """Twist or TwistStamped: what the board subscribes to, else the unified
+    stamped default (TwistStamped on every distro), unless --stamped /
+    --unstamped says."""
     from geometry_msgs.msg import Twist, TwistStamped
     if stamped is not None:
         return TwistStamped if stamped else Twist
@@ -281,7 +282,7 @@ def _cmd_type(node, topic: str, stamped):
             return TwistStamped
         if info.topic_type.endswith("/Twist"):
             return Twist
-    return Twist if os.environ.get("ROS_DISTRO", "lyrical") in ("humble", "iron", "jazzy") else TwistStamped
+    return TwistStamped
 
 
 def _whole_circle(node, pre: str, wait: float = 8.0) -> str:

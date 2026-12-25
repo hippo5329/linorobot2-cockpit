@@ -14,17 +14,15 @@ than driving on the last command it heard. Zero is said for --idle-timeout
 (1 s), then nothing until the command moves again (cmd_idle.py): held at zero
 it fought every other driver of /cmd_vel, Nav2 included.
 
-It publishes the message type the FIRMWARE was built to hear, which is not the
-same on every distro. nav2 1.4 (kilted) flipped nav2_util::TwistPublisher to
-TwistStamped, so the boundary is KILTED: jazzy and older drive /cmd_vel plain,
-kilted and everything after it drive it stamped. `stamped_cmd_vel: auto`
-follows that, and so does the firmware -- with USE_STAMPED_CMD_VEL it
-subscribes TwistStamped on /cmd_vel and puts the plain Twist subscriber on
-/cmd_vel_unstamped instead.
+It publishes TwistStamped on /cmd_vel, the unified contract on every distro
+(jazzy, lyrical, rolling): the firmware defaults to stamped, subscribing
+TwistStamped on /cmd_vel and plain Twist on /cmd_vel_unstamped. `auto`
+therefore means stamped regardless of ROS_DISTRO; only an explicit
+`--cmd-vel-type twist` opts back to plain Twist.
 
 So a plain Twist on /cmd_vel, which is what this published unconditionally
-until 2026-09-23, reached a post-kilted robot's subscriber as the wrong type
-on the right topic and was dropped -- the gamepad moved and the base did not,
+until 2026-09-23, reached a stamped robot's subscriber as the wrong type on
+the right topic and was dropped -- the gamepad moved and the base did not,
 with nothing said on either side.
 """
 
@@ -40,10 +38,10 @@ from geometry_msgs.msg import Twist, TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 
-# One source of truth for which distros stamp /cmd_vel: the same function the
-# firmware header generator uses to decide USE_STAMPED_CMD_VEL. Importing it
-# rather than repeating the list is the point -- two copies of that list would
-# disagree on exactly the distro nobody tested.
+# One source of truth for the /cmd_vel contract: the same function the
+# firmware header generator uses. Under the unified contract it returns
+# True for every distro; importing it rather than repeating the rule is
+# the point -- two copies would disagree on exactly the distro nobody tested.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gen_firmware_header import distro_stamps_cmd_vel  # noqa: E402
 import stall_check  # noqa: E402
@@ -56,9 +54,9 @@ READY_LINE = "GAMEPAD_READY"
 def resolve_cmd_vel_type(choice: str, distro: str = None) -> bool:
     """True when /cmd_vel should carry TwistStamped.
 
-    "auto" asks the distro -- the same question gen_firmware_header.py asked
-    when it built the firmware this is driving, so the answer is kilted and
-    later stamped, jazzy and older plain.
+    "auto" asks the shared contract (gen_firmware_header.distro_stamps_cmd_vel),
+    which is stamped on every distro -- jazzy included. Explicit
+    "twist"/"unstamped" still opts back to plain Twist.
     """
     c = (choice or "auto").strip().lower()
     if c in ("twist_stamped", "twiststamped", "stamped"):
@@ -203,8 +201,8 @@ def main():
     ap.add_argument("--status-file", default=None, help="where the stall verdict is written (the cockpit reads it)")
     ap.add_argument("--cmd-vel-type", default="auto",
                     choices=("auto", "twist", "twist_stamped"),
-                    help="message type for --topic; auto asks ROS_DISTRO, the same "
-                         "question that decided USE_STAMPED_CMD_VEL in the firmware")
+                    help="message type for --topic; auto is TwistStamped on every "
+                         "distro (the unified firmware contract)")
     args = ap.parse_args()
 
     rclpy.init()

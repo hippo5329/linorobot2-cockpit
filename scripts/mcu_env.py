@@ -673,23 +673,16 @@ def hardware_env(params: dict) -> dict:
     # the Wi-Fi driver runs on, so the wrong answer is expensive.
     if tgt.get("use_dual_core") is not None:
         env["dual_core"] = _bool(tgt["use_dual_core"])
-    # /cmd_vel's type. An explicit true/false/1/0/yes/no always wins. `auto`
-    # (the default) resolves at run time from ROS_DISTRO, because the
-    # xrce-native firmware is a single distro-independent binary
-    # (FW_ROS_DISTRO=native) -- there is no distro baked into the image to
-    # fall back on. The rule is gen_firmware_header.distro_stamps_cmd_vel's:
-    # lyrical/rolling/kilted stamp, jazzy/humble/iron do not. If ROS_DISTRO
-    # is unset or unknown, omit the key (host unit tests without ROS_DISTRO
-    # keep the previous behaviour).
+    # /cmd_vel's type. An explicit true/false/1/0/yes/no always wins and is
+    # written. `auto` (the default) writes NOTHING: the firmware defaults to
+    # stamped (TwistStamped on /cmd_vel, plain Twist on /cmd_vel_unstamped)
+    # on every distro, so the env block is byte-for-byte identical across
+    # jazzy/lyrical/rolling -- zero env partition change when switching
+    # distros. Only an explicit `false` opts a robot back to plain Twist.
     stamped = tgt.get("stamped_cmd_vel", (params.get("kinematics") or {}).get("stamped_cmd_vel", "auto"))
     if isinstance(stamped, bool) or str(stamped).strip().lower() in ("true", "false", "1", "0", "yes", "no"):
         env["stamped_cmd_vel"] = _bool(str(stamped).strip().lower() in ("true", "1", "yes"))
-    elif str(stamped).strip().lower() == "auto":
-        distro = os.environ.get("ROS_DISTRO", "").strip().lower()
-        if distro in ("lyrical", "rolling", "kilted"):
-            env["stamped_cmd_vel"] = "1"
-        elif distro in ("jazzy", "humble", "iron"):
-            env["stamped_cmd_vel"] = "0"
+    # `auto` (or anything unrecognised): omit the key; firmware defaults true.
     # Minutes between Wi-Fi RSSI lines to syslog (0 = off); firmware default 2.
     tel = tgt.get("telemetry") or {}
     if tel.get("wifi_monitor_min") is not None:

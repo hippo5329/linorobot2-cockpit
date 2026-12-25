@@ -314,7 +314,11 @@ class SimBaseNode(Node):
     def __init__(self):
         super().__init__("sim_base_node")
         self.declare_parameter("params", "")
-        self.declare_parameter("stamped_cmd_vel", False)
+        # Unified stamped contract: default True on every distro. When
+        # stamped, /cmd_vel is TwistStamped AND /cmd_vel_unstamped is plain
+        # Twist (mirroring firmware/src/main.cpp); stamped_cmd_vel:=false
+        # opts back to plain Twist on /cmd_vel only.
+        self.declare_parameter("stamped_cmd_vel", True)
         self.declare_parameter("rate", 50.0)          # CONTROL_TIMER, 50 Hz
         # The firmware steps the model on micros() DELTAS. This node stepped it on
         # the nominal 1/rate instead, which is deterministic and therefore lovely
@@ -424,6 +428,7 @@ class SimBaseNode(Node):
 
         if bool(self.get_parameter("stamped_cmd_vel").value):
             self.create_subscription(TwistStamped, "cmd_vel", self._cmd_stamped, 10)
+            self.create_subscription(Twist, "cmd_vel_unstamped", self._cmd, 10)
         else:
             self.create_subscription(Twist, "cmd_vel", self._cmd, 10)
 

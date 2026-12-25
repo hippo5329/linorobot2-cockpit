@@ -1,18 +1,13 @@
-"""Teleop has to speak the contract the firmware was built to.
+"""Teleop has to speak the contract the firmware defaults to.
 
-The boundary is KILTED, not lyrical: nav2 1.4 (kilted) flipped
-nav2_util::TwistPublisher to TwistStamped, so jazzy and older drive /cmd_vel
-plain and kilted and everything after it drive it stamped.
-`stamped_cmd_vel: auto` follows that and the firmware follows `auto` -- with
-USE_STAMPED_CMD_VEL it subscribes TwistStamped on /cmd_vel and moves the plain
-Twist subscriber to **/cmd_vel_unstamped**. Nothing outside
-firmware/src/main.cpp had ever heard of that topic.
+Unified stamped contract (2026-12-25): /cmd_vel is TwistStamped on every
+distro -- jazzy, lyrical and rolling alike -- and the firmware subscribes
+TwistStamped on /cmd_vel with plain Twist on **/cmd_vel_unstamped**.
+`stamped_cmd_vel: auto` writes no env key; the firmware defaults to stamped.
 
-So both teleop paths published plain Twist on /cmd_vel unconditionally, which
-on any post-kilted robot is the wrong type on the right topic: dropped by the
-middleware, with nothing logged on either side. The gamepad moved and the base
-did not. Nav2 was unaffected -- it stamps -- so the matrix stayed green while
-teleop was dead on every distro from kilted on.
+So both teleop paths publishing plain Twist on /cmd_vel unconditionally hit
+the wrong type on the right topic: dropped by the middleware, with nothing
+logged on either side. The gamepad moved and the base did not.
 """
 import os
 import sys
@@ -56,27 +51,19 @@ def _load_gamepad():
 GP = _load_gamepad()
 
 
-def test_auto_follows_the_distro_that_built_the_firmware():
-    """Kilted is the boundary, and it is the one that must not be missed.
-
-    lyrical passing proves nothing on its own -- an allow-list naming only
-    lyrical would drop kilted back to the jazzy contract in silence.
-    """
-    for d in ("kilted", "lyrical"):
+def test_auto_is_stamped_on_every_distro():
+    """Unified contract: jazzy stamps too -- the old kilted boundary is gone."""
+    for d in ("jazzy", "humble", "iron", "kilted", "lyrical", "rolling"):
         assert GP.resolve_cmd_vel_type("auto", d) is True, d
-    for d in ("jazzy", "humble", "iron"):
-        assert GP.resolve_cmd_vel_type("auto", d) is False, d
 
 
 def test_a_distro_after_lyrical_stays_stamped():
-    """The rule is "newer than the last unstamped release", not a list of
-    stamped ones, so the release after lyrical does not silently fall back."""
     assert GP.resolve_cmd_vel_type("auto", "zesty") is True
 
 
-def test_an_unknown_or_missing_distro_stays_on_the_older_contract():
-    """Guessing stamped on an unknown distro would break every jazzy robot."""
-    assert GP.resolve_cmd_vel_type("auto", "") is False
+def test_an_unknown_or_missing_distro_defaults_stamped():
+    """The firmware default is stamped, so an unknown distro stamps too."""
+    assert GP.resolve_cmd_vel_type("auto", "") is True
 
 
 def test_the_type_can_be_forced_either_way():
@@ -85,23 +72,17 @@ def test_the_type_can_be_forced_either_way():
 
 
 def test_the_rule_is_imported_not_copied():
-    """One list of unstamped distros, in the file that decides the #define.
-
-    A second copy would disagree on exactly the distro nobody tested.
-    """
+    """The contract lives in gen_firmware_header; gamepad imports it."""
     src = open(os.path.join(SCRIPTS, "gamepad_publisher.py"), encoding="utf-8").read()
     assert "from gen_firmware_header import distro_stamps_cmd_vel" in src
-    # the list itself lives in exactly one file, and it is not this one
     assert "UNSTAMPED_CMD_VEL_DISTROS =" not in src
     gen = open(os.path.join(SCRIPTS, "gen_firmware_header.py"), encoding="utf-8").read()
     assert "UNSTAMPED_CMD_VEL_DISTROS =" in gen
 
 
-def test_the_joystick_path_stamps_on_lyrical_too():
-    for d in ("kilted", "lyrical"):
+def test_the_joystick_path_stamps_on_every_distro():
+    for d in ("jazzy", "kilted", "lyrical", "rolling"):
         assert "publish_stamped_twist: true" in actions.build("teleop", {"distro": d}), d
-    cmd = actions.build("teleop", {"distro": "jazzy"})
-    assert "publish_stamped_twist: false" in cmd
 
 
 def test_the_stop_on_shutdown_is_the_same_type_as_the_driving():

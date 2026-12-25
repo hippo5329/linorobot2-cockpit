@@ -1,17 +1,15 @@
-"""Every image links both /cmd_vel types, and its default is its own distro's.
+"""Every image links both /cmd_vel types, and its default is stamped.
 
-The failure has no symptom other than not moving. nav2 on jazzy publishes plain
-Twist and from kilted on TwistStamped; a board subscribing the other receives
-nothing, while still enumerating, still publishing odometry, still answering
-every topic query. It happened on the bench 2026-09-20: a pico2-jazzy image went
-out stamped, and the only evidence was the goal test reporting 494 cmd_vel
-messages and 0.002 m of travel.
+The failure has no symptom other than not moving. A board subscribing the
+other /cmd_vel type receives nothing, while still enumerating, still
+publishing odometry, still answering every topic query.
 
-Since 2026-09-25 the type is the run-time env key `stamped_cmd_vel`, defaulting
-from the distro the image was built for. So "a jazzy image has no TwistStamped"
-is no longer the contract (every image has it); "the image's distro stamp is the
-profile's" is. A bare distro name in `strings` cannot show that -- the firmware
-compares against "jazzy", so every image contains it -- hence FW_ROS_DISTRO=.
+Since 2026-12-25 the contract is unified: the run-time env key
+`stamped_cmd_vel` defaults to stamped (TwistStamped on /cmd_vel, plain Twist
+on /cmd_vel_unstamped) on every distro, so one image and one env block serve
+jazzy, lyrical and rolling. Every image links both types; an explicit env
+`stamped_cmd_vel=0` is the only opt-out. A bare distro name in `strings`
+cannot show that -- hence FW_ROS_DISTRO=.
 """
 import os
 import re
@@ -33,12 +31,15 @@ def test_build_prebuilt_checks_both_types_and_the_native_stamp():
         "build_prebuilt no longer checks the image's native stamp"
 
 
-def test_the_firmware_carries_the_stamp_and_defaults_from_it():
+def test_the_firmware_carries_the_stamp_and_defaults_stamped():
     main = open(os.path.join(REPO_ROOT, "firmware", "src", "main.cpp")).read()
     assert re.search(r'"(\\0)?FW_ROS_DISTRO=" FW_ROS_DISTRO', main)
     # The banner prints from the tag, which is what keeps it in the linked image.
     assert re.search(r"toolName\(app_mode\), FW_DISTRO,", main)
-    assert "const char *d = FW_DISTRO;" in main
+    # Unified default: stamped when the env key is absent, on every distro.
+    assert 'stamped_cmd_vel = envFlag("stamped_cmd_vel", true);' in main
+    assert "static bool stamped_cmd_vel = true;" in main
+    assert "const bool unstamped" not in main
 
 
 def test_release_yml_check_is_not_the_only_one():

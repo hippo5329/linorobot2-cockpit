@@ -217,15 +217,13 @@ def header_cmd(mcu, distro):
 
     A function rather than three lines inline, because the --distro argument
     names the image's contract and nothing downstream can detect it being wrong.
-    Native images pass --distro native; gen_firmware_header.py resolves `stamped_cmd_vel: auto` --
-    which is what EVERY robot config says -- from this flag alone, falling
-    back to $ROS_DISTRO; the release runner that builds these images is a bare
-    ubuntu with pip platformio and no ROS, so that fallback is the empty string.
-    Omitting the flag shipped all four -lyrical images subscribing to plain
-    Twist while nav2 >= kilted publishes /cmd_vel as TwistStamped: a board that
-    links, flashes, enumerates, publishes odometry at 50 Hz, and never moves
-    under autonomy. The pio env chooses the micro-ROS library; only this
-    chooses the contract.
+    Native images pass --distro native. `stamped_cmd_vel: auto` (what EVERY
+    robot config says) is now unified: the firmware defaults to stamped on
+    every distro, so no per-distro resolution happens here. Historically,
+    omitting the flag shipped all four -lyrical images subscribing to plain
+    Twist while nav2 >= kilted publishes /cmd_vel as TwistStamped: a board
+    that links, flashes, enumerates, publishes odometry at 50 Hz, and never
+    moves under autonomy.
 
     --no-embed-secrets unconditionally, for every image without exception. The
     first build of these did leak, from the profile least expected to: a board

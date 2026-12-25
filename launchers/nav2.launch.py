@@ -654,17 +654,17 @@ def launch_setup(context, *args, **kwargs):
     elif stamped_cmd_vel_arg in ("false", "0", "no"):
         stamped_cmd_vel = False
     else:
-        # Follow Nav2 distro defaults: Stamped (TwistStamped) on Lyrical/Rolling, Unstamped (Twist) on Jazzy
-        if distro in ("lyrical", "rolling"):
-            stamped_cmd_vel = True
+        # Unified stamped contract: /cmd_vel is TwistStamped on every distro
+        # (jazzy, lyrical, rolling), matching the firmware default. Only an
+        # explicit `stamped_cmd_vel: false` in the config opts back to plain
+        # Twist; `auto` (and any other distro) means stamped.
+        kine_stamped = params.get("kinematics", {}).get("stamped_cmd_vel", "auto")
+        if isinstance(kine_stamped, bool):
+            stamped_cmd_vel = kine_stamped
+        elif str(kine_stamped).strip().lower() in ("false", "0", "no"):
+            stamped_cmd_vel = False
         else:
-            kine_stamped = params.get("kinematics", {}).get("stamped_cmd_vel", "auto")
-            if isinstance(kine_stamped, bool):
-                stamped_cmd_vel = kine_stamped
-            elif str(kine_stamped).lower() in ("true", "1", "yes"):
-                stamped_cmd_vel = True
-            else:
-                stamped_cmd_vel = False
+            stamped_cmd_vel = True
 
     # Synchronize stamped_cmd_vel across Nav2 servers
     for server_name in [

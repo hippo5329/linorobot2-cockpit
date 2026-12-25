@@ -52,20 +52,21 @@ def test_the_builder_uses_that_command_rather_than_its_own():
         "build() invokes gen_firmware_header.py directly again, bypassing header_cmd().")
 
 
-def test_each_profile_image_defaults_to_its_distro_cmd_vel_contract():
-    """Each release image must answer /cmd_vel with its distro's type.
+def test_each_profile_image_defaults_to_stamped_on_every_distro():
+    """Unified contract: every release image defaults to stamped.
 
-    It was USE_STAMPED_CMD_VEL in the generated header. Now the firmware picks
-    the type at boot from FW_ROS_DISTRO (the distro its image was linked for)
-    and the env overrides it -- so what must hold is that the firmware's list of
-    unstamped distros IS the host's, for every profile that ships.
+    The firmware picks the type at boot from the env key `stamped_cmd_vel`,
+    defaulting to stamped when the key is absent -- on every distro, not
+    from FW_ROS_DISTRO. The host rule must agree: distro_stamps_cmd_vel is
+    True for every distro, and there are no unstamped distros left.
     """
     import build_prebuilt
     from gen_firmware_header import distro_stamps_cmd_vel, UNSTAMPED_CMD_VEL_DISTROS
+    assert UNSTAMPED_CMD_VEL_DISTROS == ()
     main = open(os.path.join(REPO_ROOT, "firmware", "src", "main.cpp")).read()
-    m = re.search(r"const bool unstamped = ([^;]+);", main)
-    assert m, "main.cpp no longer derives the /cmd_vel type from its distro"
-    fw_unstamped = set(re.findall(r'!strcmp\(d, "([a-z]+)"\)', m.group(1)))
-    assert fw_unstamped == set(UNSTAMPED_CMD_VEL_DISTROS), (fw_unstamped, UNSTAMPED_CMD_VEL_DISTROS)
+    assert 'stamped_cmd_vel = envFlag("stamped_cmd_vel", true);' in main
+    assert "const bool unstamped" not in main
+    for distro in ("jazzy", "lyrical", "rolling", "humble", "iron", "kilted", ""):
+        assert distro_stamps_cmd_vel(distro) is True, distro
     for profile, (_mcu, _pio_env, distro, _desc) in build_prebuilt.PROFILES.items():
-        assert (distro not in fw_unstamped) == distro_stamps_cmd_vel(distro), profile
+        assert distro == "native", profile

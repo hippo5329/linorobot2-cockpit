@@ -230,18 +230,13 @@ def _auto_params():
     return {"kinematics": {"stamped_cmd_vel": "auto"}}
 
 
-def test_stamped_cmd_vel_auto_resolves_from_ros_distro(monkeypatch):
-    # Single distro-independent xrce-native firmware: `auto` must resolve
-    # from ROS_DISTRO, not from a distro baked into the image.
-    for distro, expected in (
-        ("jazzy", "0"), ("humble", "0"), ("iron", "0"),
-        ("lyrical", "1"), ("rolling", "1"), ("kilted", "1"),
-    ):
+def test_stamped_cmd_vel_auto_writes_nothing_on_any_distro(monkeypatch):
+    # Unified stamped contract: `auto` writes no env key on ANY distro --
+    # the firmware defaults to stamped (TwistStamped on /cmd_vel), so the
+    # env block is byte-identical across jazzy/lyrical/rolling.
+    for distro in ("jazzy", "humble", "iron", "lyrical", "rolling", "kilted", "  Lyrical "):
         monkeypatch.setenv("ROS_DISTRO", distro)
-        assert mcu_env.hardware_env(_auto_params())["stamped_cmd_vel"] == expected, distro
-    # Case/whitespace-insensitive, like the rest of the env parsing.
-    monkeypatch.setenv("ROS_DISTRO", "  Lyrical ")
-    assert mcu_env.hardware_env(_auto_params())["stamped_cmd_vel"] == "1"
+        assert "stamped_cmd_vel" not in mcu_env.hardware_env(_auto_params()), distro
 
 
 def test_stamped_cmd_vel_auto_omitted_when_ros_distro_unset_or_unknown(monkeypatch):

@@ -509,9 +509,11 @@ in-tree `lino_xrce` library (`firmware/common/lib/lino_xrce`), with generated CD
 There is no `micro_ros_platformio` / `rclc` / `rmw_microxrcedds` build, no per-distro precompiled
 `libmicroros.a`, no `board_microros_distro`, and no `.meta` rebuild dance. Every image is stamped
 `FW_ROS_DISTRO=native` and links both `/cmd_vel` types; the type is chosen at run time from the
-4 KB `env` partition key `stamped_cmd_vel` (`0` = Jazzy `Twist`, `1` = Lyrical/Rolling
-`TwistStamped`). `scripts/mcu_env.py` resolves `stamped_cmd_vel: auto` from `ROS_DISTRO` when the
-env is written, so switching distro means rewriting the env block, not reflashing the application.
+4 KB `env` partition key `stamped_cmd_vel`, and the default is stamped on every distro:
+`TwistStamped` on `/cmd_vel` and plain `Twist` on `/cmd_vel_unstamped`. `scripts/mcu_env.py`
+writes the key only for an explicit `stamped_cmd_vel: true`/`false`; `auto` writes nothing, so
+switching distro needs neither a reflash nor an env rewrite — the env block is byte-identical
+across Jazzy, Lyrical and Rolling.
 
 Releases therefore ship **one distro-independent binary per MCU**: six PlatformIO profiles —
 `pico`, `picow`, `pico2`, `pico2w`, `esp32`, `esp32s3` — plus one Arduino UNO Q Zephyr binary
@@ -804,23 +806,21 @@ all (`device descriptor read/64, error -110`) and needing a physical BOOTSEL rep
 generates it per run and now pushes it to **every** box of the pair, the build box included; a
 manual `pio run` must do the same by hand.
 
-### The `/cmd_vel` wire contract follows the image's distro, and the env can override it
-nav2 1.4 (kilted) flipped `nav2_util::TwistPublisher` to `TwistStamped`, so **lyrical drives
-`/cmd_vel` stamped and jazzy drives it plain**. Both subscriptions are compiled into every image.
-At boot `main.cpp` picks one from `FW_ROS_DISTRO`, the distro the image was linked for: plain
-through humble, iron and jazzy, stamped after that, the same rule as
-`gen_firmware_header.distro_stamps_cmd_vel`, which a test holds equal. The env key
-`stamped_cmd_vel` overrides it, and `mcu_env.py` writes it only when the config says `true` or
-`false`; `auto` leaves the image's default. Until 2026-09-25 this was the `USE_STAMPED_CMD_VEL`
-macro, and before that `auto` fell through every truth test and silently meant *off*, so a lyrical
-image always listened for plain `Twist`.
-`one_click_pipeline.py` passes the same `--distro` to the header generator, the launcher and the goal
-test. Getting it wrong is invisible: the type hashes differ, nav2 publishes into a topic nothing is
-subscribed to with that type, the robot never moves, and nav2 reports "Failed to make progress" while
-nothing anywhere says `cmd_vel`. linorobot2's console branch hit this from the other side (`6e27659`)
-and forced nav2 back to unstamped, because its firmware has no `TwistStamped` subscriber; this
-firmware has one, so **the cockpit keeps nav2's own default per distro** rather than copying that
-workaround.
+### The `/cmd_vel` wire contract is unified stamped, and the env can override it
+`/cmd_vel` is `TwistStamped` on **every** distro — Jazzy, Lyrical and Rolling alike — and plain
+`Twist` lives on `/cmd_vel_unstamped`. Both subscriptions are compiled into every image. At boot
+`main.cpp` defaults `stamped_cmd_vel` to `true` when the env key is absent, so one image and one
+env block serve every distro with zero env partition change; the env key `stamped_cmd_vel=0`
+(config `stamped_cmd_vel: false`) is the only opt-out, back to plain `Twist` on `/cmd_vel`.
+`mcu_env.py` writes the key only when the config says `true` or `false`; `auto` writes nothing.
+Until 2026-09-25 this was the `USE_STAMPED_CMD_VEL` macro, and before that `auto` fell through
+every truth test and silently meant *off*, so a lyrical image always listened for plain `Twist`.
+Getting it wrong is invisible: the type hashes differ, nav2 publishes into a topic nothing is
+subscribed to with that type, the robot never moves, and nav2 reports "Failed to make progress"
+while nothing anywhere says `cmd_vel`. linorobot2's console branch hit this from the other side
+(`6e27659`) and forced nav2 back to unstamped, because its firmware has no `TwistStamped`
+subscriber; this firmware has one, so **the cockpit keeps nav2 stamped on every distro** rather
+than copying that workaround.
 
 ### Everything the board dials is the ROBOT computer
 Over Wi-Fi (`transport: udp4`) the board stops being reachable only through a wire and starts dialling

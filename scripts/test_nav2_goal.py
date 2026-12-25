@@ -573,7 +573,8 @@ class Nav2GoalTester(Node):
         An explicit request wins (the pipeline already knows, from the distro and the
         robot config, which one it launched Nav2 with). Otherwise ask the graph: by
         the time this test runs the Nav2 servers are active, so the publisher exists
-        and names its own type. Unstamped is the fallback -- it is the Jazzy default.
+        and names its own type. Stamped is the fallback -- the unified default on
+        every distro, jazzy included.
         """
         if requested in ("twist", "twist_stamped"):
             return requested
@@ -585,8 +586,8 @@ class Nav2GoalTester(Node):
                 if info.topic_type.endswith("Twist"):
                     return "twist"
             time.sleep(0.2)
-        self.get_logger().warning("No /cmd_vel publisher found; assuming unstamped Twist.")
-        return "twist"
+        self.get_logger().warning("No /cmd_vel publisher found; assuming stamped TwistStamped.")
+        return "twist_stamped"
 
     def _map_cb(self, msg) -> None:
         self.room_grid = grid_from_msg(msg)

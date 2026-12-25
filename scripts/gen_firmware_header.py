@@ -243,19 +243,20 @@ def _driver_env_name(driver_macro):
     return _DRIVER_ENV_NAMES.get(str(driver_macro).upper(), "generic2")
 
 
-# nav2 1.4 (kilted) flipped nav2_util::TwistPublisher to TwistStamped by default,
-# so every distro from kilted on drives /cmd_vel stamped and jazzy and older drive
-# it plain. Spelled as "everything newer than the last unstamped release" rather
-# than a list of stamped ones, so the release after lyrical does not silently fall
-# back to the jazzy contract the way an allow-list would.
-UNSTAMPED_CMD_VEL_DISTROS = ("humble", "iron", "jazzy")
+# Unified stamped /cmd_vel (2026-12-25): every distro -- jazzy, lyrical and
+# rolling alike -- drives /cmd_vel as TwistStamped, and the firmware defaults
+# to stamped when the env key is absent. There is no unstamped distro left;
+# the constant is kept (empty) so older imports/tests still resolve, and an
+# explicit `stamped_cmd_vel: false` in a robot config remains the only way to
+# opt a robot back to plain Twist on /cmd_vel.
+UNSTAMPED_CMD_VEL_DISTROS = ()
 
 
 def distro_stamps_cmd_vel(distro) -> bool:
-    d = (distro or "").strip().lower()
-    if not d:
-        return False
-    return d not in UNSTAMPED_CMD_VEL_DISTROS
+    """True for every distro: /cmd_vel is TwistStamped on jazzy, lyrical and
+    rolling alike under the unified contract. `distro` is accepted (and
+    ignored) so existing callers keep their signature."""
+    return True
 
 
 def counts_per_rev(kine: dict) -> int:
@@ -963,11 +964,13 @@ def generate_header(params, secrets, controller_name, no_embed_secrets=False, di
 
     # Stamped cmd_vel Support (geometry_msgs/msg/TwistStamped)
     #
-    # `auto` means "whatever the ROS 2 distro this image is built for drives
-    # /cmd_vel with", and it has to be resolved HERE because the subscriber's
-    # type is compiled in. nav2 1.4 (kilted) flipped TwistPublisher to
-    # TwistStamped by default, so a lyrical stack publishes TwistStamped while
-    # a jazzy one publishes Twist.
+    # Unified contract (2026-12-25): /cmd_vel is TwistStamped on every distro
+    # (jazzy, lyrical, rolling) and the firmware defaults to stamped when the
+    # env key is absent, subscribing TwistStamped on /cmd_vel and plain Twist
+    # on /cmd_vel_unstamped. `auto` therefore writes no env key at all, so one
+    # image and one env block serve every distro with zero env partition
+    # change. An explicit `stamped_cmd_vel: false` still opts a robot back to
+    # plain Twist on /cmd_vel (env key 0).
     #
     # Getting this wrong is silent in the worst way: the type hashes differ, so
     # nav2 publishes into a topic nothing is subscribed to with that type, and
@@ -975,15 +978,12 @@ def generate_header(params, secrets, controller_name, no_embed_secrets=False, di
     # every recovery behaviour times out the same way -- nothing anywhere names
     # cmd_vel. linorobot2's console branch hit exactly this (6e27659) and solved
     # it from the other end, forcing nav2 back to unstamped, because its firmware
-    # has no TwistStamped subscriber. This firmware does, so the wire contract is
-    # chosen once, from the distro, and one_click_pipeline.py passes the same
-    # --distro to this script and to the launcher.
+    # has no TwistStamped subscriber. This firmware does, so the cockpit keeps
+    # nav2 stamped on every distro rather than copying that workaround.
     #
-    # Before this, `auto` fell through every truth test and meant "off", so a
-    # lyrical image always listened for plain Twist.
-    # Now the env key `stamped_cmd_vel` (mcu_env, when the config says true or
-    # false); `auto` is the firmware's own default, from the distro it was
-    # built for (main.cpp) -- the same rule as distro_stamps_cmd_vel().
+    # Now the env key `stamped_cmd_vel` (mcu_env, only when the config says
+    # true or false); `auto` is the firmware's own default (main.cpp):
+    # stamped, on every distro -- the same rule as distro_stamps_cmd_vel().
 
     lines.extend([
         "#endif // LINO_BASE_CONFIG_H",
@@ -1149,10 +1149,11 @@ def main():
                         help="Base controller / PlatformIO env (e.g. gendrv, pico2). Defaults to base_controller.name")
     parser.add_argument("--out", default=DEFAULT_OUT, help="Path to output header file")
     parser.add_argument("--distro", default=os.environ.get("ROS_DISTRO", ""),
-                        help="ROS 2 distro this image is built for. Only resolves "
-                             "`stamped_cmd_vel: auto`, which is a build-time choice: "
-                             "kilted and newer drive /cmd_vel as TwistStamped, jazzy "
-                             "and older as Twist.")
+                        help="ROS 2 distro this image is built for. Kept for "
+                             "callers; `stamped_cmd_vel: auto` is now unified -- "
+                             "/cmd_vel is TwistStamped on every distro and the "
+                             "firmware defaults to stamped, so no per-distro "
+                             "resolution happens here.")
     args = parser.parse_args()
 
     if args.mcu:

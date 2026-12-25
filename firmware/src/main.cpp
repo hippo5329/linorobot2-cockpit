@@ -230,12 +230,15 @@ static bool best_effort = true;
 rcl_publisher_t odom_publisher;
 rcl_publisher_t imu_publisher;
 rcl_publisher_t mag_publisher;
-// /cmd_vel is geometry_msgs/Twist or TwistStamped, chosen at BOOT from the env
-// (`stamped_cmd_vel`), not by the build: nav2 1.4 (kilted) publishes
-// TwistStamped, so a lyrical stack stamps and a jazzy one does not, and a base
-// subscribed to the other type never moves ("Failed to make progress"). The
-// default follows this image's own distro; the env overrides it.
-static bool stamped_cmd_vel = false;
+// /cmd_vel is geometry_msgs/TwistStamped on every distro (jazzy, lyrical and
+// rolling alike), chosen at BOOT from the env (`stamped_cmd_vel`), not by the
+// build. The default is stamped: with the key absent the firmware subscribes
+// TwistStamped on /cmd_vel and plain Twist on /cmd_vel_unstamped, so one
+// image and one env block serve every distro with zero env partition change.
+// An explicit env `stamped_cmd_vel=0` (config `stamped_cmd_vel: false`) is
+// the only opt-out, back to plain Twist on /cmd_vel. A base subscribed to
+// the other type never moves ("Failed to make progress").
+static bool stamped_cmd_vel = true;
 rcl_subscription_t twist_stamped_subscriber;
 geometry_msgs__msg__TwistStamped twist_stamped_msg;
 static char twist_stamped_frame_id[64];
@@ -1577,17 +1580,12 @@ void setup()
     best_effort = envFlag("best_effort", true);
     {
         // Runtime selection, not compile-time: the env partition's
-        // `stamped_cmd_vel` (written by the flasher / host_firmware from the
-        // run's ROS distro) decides Twist vs TwistStamped, so one native
-        // binary serves Jazzy, Lyrical and Rolling. Only a legacy
-        // distro-stamped image (FW_ROS_DISTRO=jazzy/lyrical/rolling) falls
-        // back to its stamp when the env is unset; a native image
-        // (FW_ROS_DISTRO=native) defaults to unstamped Twist, the
-        // backward-compatible default, and the env writers always set it.
-        const char *d = FW_DISTRO;
-        const bool unstamped = !strcmp(d, "humble") || !strcmp(d, "iron") || !strcmp(d, "jazzy");
-        const bool stamped_default = strcmp(d, "native") && strcmp(d, "unknown") ? !unstamped : false;
-        stamped_cmd_vel = envFlag("stamped_cmd_vel", stamped_default);
+        // `stamped_cmd_vel` decides Twist vs TwistStamped, so one native
+        // binary serves Jazzy, Lyrical and Rolling. The default is stamped
+        // on every distro: with the key absent (the `auto` case -- mcu_env
+        // writes nothing), /cmd_vel is TwistStamped and /cmd_vel_unstamped
+        // is plain Twist. Only an explicit `stamped_cmd_vel=0` opts out.
+        stamped_cmd_vel = envFlag("stamped_cmd_vel", true);
     }
     if (env_present)
     {

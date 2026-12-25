@@ -69,35 +69,31 @@ def main():
                         return yaml.safe_load(f)
         raise RuntimeError("params_file not found in any action's launch arguments")
 
-    # 1. Test Jazzy default: enable_stamped_cmd_vel must be False (Jazzy Nav2 default)
-    ctx_j = DummyContext("jazzy")
-    actions_j = nav2_mod.launch_setup(ctx_j)
-    params_j = get_nav2_params(actions_j)
-    assert params_j["controller_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is False, "Jazzy should default to enable_stamped_cmd_vel: false"
-    assert params_j["velocity_smoother"]["ros__parameters"]["enable_stamped_cmd_vel"] is False
+    # Unified stamped contract: Jazzy, Lyrical and Rolling all default to
+    # enable_stamped_cmd_vel: true (TwistStamped on /cmd_vel).
+    for distro in ("jazzy", "lyrical", "rolling"):
+        ctx = DummyContext(distro)
+        params = get_nav2_params(nav2_mod.launch_setup(ctx))
+        assert params["controller_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is True, \
+            f"{distro} should default to enable_stamped_cmd_vel: true"
+        assert params["velocity_smoother"]["ros__parameters"]["enable_stamped_cmd_vel"] is True, distro
+        assert params["behavior_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is True, distro
+        assert params["collision_monitor"]["ros__parameters"]["enable_stamped_cmd_vel"] is True, distro
 
-    # 2. Test Lyrical default: enable_stamped_cmd_vel must be True (Lyrical Nav2 default)
-    ctx_l = DummyContext("lyrical")
-    actions_l = nav2_mod.launch_setup(ctx_l)
-    params_l = get_nav2_params(actions_l)
-    assert params_l["controller_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is True, "Lyrical should default to enable_stamped_cmd_vel: true"
-    assert params_l["velocity_smoother"]["ros__parameters"]["enable_stamped_cmd_vel"] is True
-
-    # 3. Test explicit CLI override on Jazzy: stamped_cmd_vel:=true
+    # Explicit CLI override still wins either way.
     ctx_j_override = DummyContext("jazzy")
-    ctx_j_override.launch_configurations["stamped_cmd_vel"] = "true"
-    actions_jo = nav2_mod.launch_setup(ctx_j_override)
-    params_jo = get_nav2_params(actions_jo)
-    assert params_jo["controller_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is True, "Explicit override on Jazzy should enable stamped_cmd_vel"
+    ctx_j_override.launch_configurations["stamped_cmd_vel"] = "false"
+    params_jo = get_nav2_params(nav2_mod.launch_setup(ctx_j_override))
+    assert params_jo["controller_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is False, \
+        "Explicit override on Jazzy should disable stamped_cmd_vel"
 
-    # 4. Test explicit CLI override on Lyrical: stamped_cmd_vel:=false
     ctx_l_override = DummyContext("lyrical")
     ctx_l_override.launch_configurations["stamped_cmd_vel"] = "false"
-    actions_lo = nav2_mod.launch_setup(ctx_l_override)
-    params_lo = get_nav2_params(actions_lo)
-    assert params_lo["controller_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is False, "Explicit override on Lyrical should disable stamped_cmd_vel"
+    params_lo = get_nav2_params(nav2_mod.launch_setup(ctx_l_override))
+    assert params_lo["controller_server"]["ros__parameters"]["enable_stamped_cmd_vel"] is False, \
+        "Explicit override on Lyrical should disable stamped_cmd_vel"
 
-    print("PASS: Nav2 distro adaptation cleanly verified (Jazzy: unstamped Twist, Lyrical: stamped TwistStamped).")
+    print("PASS: Nav2 unified stamped contract verified (Jazzy/Lyrical/Rolling: TwistStamped).")
     return 0
 
 

@@ -590,17 +590,19 @@ def stop_previous_stack(state_dir: str = None) -> list:
 def wants_stamped_cmd_vel(distro: str, controller_cfg: dict, params: dict) -> bool:
     """Is /cmd_vel TwistStamped for this run?
 
-    nav2 1.4 (kilted) flipped TwistPublisher to TwistStamped, so the distro
-    decides unless the robot config says otherwise. The firmware answers the
-    same question at build time through gen_firmware_header.py's
-    `stamped_cmd_vel: auto`, from the same --distro.
+    Unified stamped contract: yes on every distro (jazzy, lyrical, rolling),
+    matching the firmware default and nav2.launch.py. Only an explicit
+    `stamped_cmd_vel: false` in the controller/kinematics config opts back
+    to plain Twist. `distro` is accepted for callers; it no longer decides.
     """
     if controller_cfg.get("stamped_cmd_vel") not in (None, "auto", ""):
         return str(controller_cfg["stamped_cmd_vel"]).lower() in ("true", "1", "yes")
     kine = (params.get("kinematics") or {}).get("stamped_cmd_vel")
     if isinstance(kine, bool):
         return kine
-    return distro not in ("humble", "iron", "jazzy")
+    if isinstance(kine, str) and kine.strip().lower() in ("false", "0", "no"):
+        return False
+    return True
 
 
 # What each fitted sensor is expected to publish. The firmware guards every one
@@ -2082,9 +2084,10 @@ def flash_unoq(prebuilt_dir: str, params_path: str, mode: str, firmware: bool,
                distro: str = None) -> bool:
     """The env block, built from this config, and the application when asked, over SWD.
 
-    The image is distro-independent, so the env block carries the run's
-    /cmd_vel type: stamped_cmd_vel from the distro (jazzy/humble/iron ->
-    Twist, else TwistStamped), unless the config pins it explicitly.
+    The image is distro-independent and the contract is unified stamped:
+    `auto` writes no stamped_cmd_vel key (the firmware defaults to
+    TwistStamped on /cmd_vel), so the env block is identical across
+    distros. Only an explicit config pin is written.
     """
     import unoq_swd
     env_bin = os.path.join(tempfile.gettempdir(), f"lino_unoq_env_{os.getpid()}.bin")
@@ -2104,8 +2107,8 @@ def flash_unoq(prebuilt_dir: str, params_path: str, mode: str, firmware: bool,
                 pinned = (cfg.get("kinematics") or {}).get("stamped_cmd_vel")
         if pinned not in (None, "auto", ""):
             cmd += ["--set", f"stamped_cmd_vel={str(pinned).lower() in ('true', '1', 'yes')}"]
-        else:
-            cmd += ["--set", f"stamped_cmd_vel={distro not in ('humble', 'iron', 'jazzy')}"]
+        # else: `auto` -- write nothing; firmware defaults to stamped on
+        # every distro, keeping the env block byte-identical across distros.
     sensors = sensors_for_mode(mode)
     if sensors:
         cmd += ["--sensors", sensors]
@@ -2643,8 +2646,9 @@ def main():
     os.makedirs(os.path.dirname(args.map_output), exist_ok=True)
 
     # Step 1: the firmware header (the compile-time fallback for the env block).
-    # --distro resolves `stamped_cmd_vel: auto`; the launcher and the goal test
-    # get the same --distro so build and run agree on one /cmd_vel type.
+    # `stamped_cmd_vel: auto` is unified stamped on every distro, so build
+    # and run agree on one /cmd_vel type (TwistStamped) without any
+    # per-distro resolution.
     if sim_mcu:
         print("\n[1/6] [CONFIG] Simulated MCU: no firmware, so no header to generate.")
     res = subprocess.CompletedProcess([], 0, "", "") if sim_mcu else subprocess.run([sys.executable, os.path.join(REPO_ROOT, "scripts", "gen_firmware_header.py"),

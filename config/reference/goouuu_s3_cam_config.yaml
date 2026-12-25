@@ -383,7 +383,7 @@ nav2:
       - follow_path_error_code
   controller_server:
     ros__parameters:
-      enable_stamped_cmd_vel: false
+      enable_stamped_cmd_vel: true
       controller_frequency: 20.0
       costmap_update_timeout: 0.3
       min_x_velocity_threshold: 0.001
@@ -463,7 +463,7 @@ nav2:
         do_refinement: true
   behavior_server:
     ros__parameters:
-      enable_stamped_cmd_vel: false
+      enable_stamped_cmd_vel: true
       local_costmap_topic: local_costmap/costmap_raw
       global_costmap_topic: global_costmap/costmap_raw
       local_footprint_topic: local_costmap/published_footprint
@@ -492,7 +492,7 @@ nav2:
       rotational_acc_lim: 3.0
   velocity_smoother:
     ros__parameters:
-      enable_stamped_cmd_vel: false
+      enable_stamped_cmd_vel: true
       smoothing_frequency: 20.0
       scale_velocities: false
       feedback: OPEN_LOOP
@@ -546,7 +546,7 @@ nav2:
       velocity_timeout: 1.0
   collision_monitor:
     ros__parameters:
-      enable_stamped_cmd_vel: false
+      enable_stamped_cmd_vel: true
       base_frame_id: base_link
       odom_frame_id: odom
       cmd_vel_in_topic: cmd_vel_smoothed
@@ -583,7 +583,7 @@ nav2:
         enabled: true
   docking_server:
     ros__parameters:
-      enable_stamped_cmd_vel: false
+      enable_stamped_cmd_vel: true
       controller_frequency: 20.0
       initial_perception_timeout: 5.0
       wait_charge_timeout: 5.0

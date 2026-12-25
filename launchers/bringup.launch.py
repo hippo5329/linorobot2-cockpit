@@ -627,14 +627,11 @@ def launch_setup(context, *args, **kwargs):
             name="sim_base_node",
             output="screen",
             # The same config the rest of this launch was built from, and the
-            # same Twist-vs-TwistStamped decision Nav2 is making: Lyrical
-            # defaults to stamped, Jazzy to plain, and a base subscribing to the
-            # wrong one is silently deaf.
-            parameters=[{"params": config_file,
-                         "stamped_cmd_vel": (
-                             context.launch_configurations.get(
-                                 "distro", os.environ.get("ROS_DISTRO", "lyrical")
-                             ).strip().lower() in ("lyrical", "rolling"))}],
+            # same Twist-vs-TwistStamped decision Nav2 is making: unified
+            # stamped on every distro (jazzy, lyrical, rolling), matching
+            # sim_base_node's default and the firmware's. A base subscribing
+            # to the wrong one is silently deaf.
+            parameters=[{"params": config_file, "stamped_cmd_vel": True}],
         ),
         # 3. Micro-ROS Agent (Serial or UDP)
         # ExecuteProcess, not Node, on purpose: launch_ros always appends "--ros-args"

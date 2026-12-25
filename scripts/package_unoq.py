@@ -90,8 +90,9 @@ def package(build_dir, dist=None):
             "offset": ENV_OFFSET,
             "note": "Wi-Fi keys and addresses are NOT in this image. Build the env block with "
                     f"scripts/mcu_env.py and write it at {ENV_OFFSET}; reflashing the application "
-                    "never disturbs it. The env block's stamped_cmd_vel (from the run's distro) "
-                    "selects Twist vs TwistStamped -- no reflash needed per distro.",
+                    "never disturbs it. /cmd_vel defaults to TwistStamped on every distro "
+                    "(plain Twist on /cmd_vel_unstamped); the env block's stamped_cmd_vel "
+                    "only overrides it when explicitly set -- no reflash or env change per distro.",
         },
     }
     with open(os.path.join(out_dir, "manifest.json"), "w") as fh:
