@@ -52,7 +52,7 @@ try:
     import rclpy
     from rclpy.node import Node
     from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy, DurabilityPolicy
-    from geometry_msgs.msg import Twist, TwistStamped, TransformStamped
+    from geometry_msgs.msg import TwistStamped, TransformStamped
     from nav_msgs.msg import Odometry
     from sensor_msgs.msg import BatteryState, Imu
     from tf2_ros import TransformBroadcaster
@@ -314,11 +314,9 @@ class SimBaseNode(Node):
     def __init__(self):
         super().__init__("sim_base_node")
         self.declare_parameter("params", "")
-        # Unified stamped contract: default True on every distro. When
-        # stamped, /cmd_vel is TwistStamped AND /cmd_vel_unstamped is plain
-        # Twist (mirroring firmware/src/main.cpp); stamped_cmd_vel:=false
-        # opts back to plain Twist on /cmd_vel only.
-        self.declare_parameter("stamped_cmd_vel", True)
+        # Stamped-only, mirroring firmware/src/main.cpp: /cmd_vel is
+        # TwistStamped and nothing else. Plain Twist is bridged host-side
+        # by scripts/twist_to_stamped.py (cmd_vel_unstamped -> cmd_vel).
         self.declare_parameter("rate", 50.0)          # CONTROL_TIMER, 50 Hz
         # The firmware steps the model on micros() DELTAS. This node stepped it on
         # the nominal 1/rate instead, which is deterministic and therefore lovely
@@ -426,11 +424,7 @@ class SimBaseNode(Node):
         self.tf = TransformBroadcaster(self) if \
             bool(self.get_parameter("publish_tf").value) else None
 
-        if bool(self.get_parameter("stamped_cmd_vel").value):
-            self.create_subscription(TwistStamped, "cmd_vel", self._cmd_stamped, 10)
-            self.create_subscription(Twist, "cmd_vel_unstamped", self._cmd, 10)
-        else:
-            self.create_subscription(Twist, "cmd_vel", self._cmd, 10)
+        self.create_subscription(TwistStamped, "cmd_vel", self._cmd_stamped, 10)
 
         # The link, from the ROS parameter if given, else from the robot's own
         # `simulation` block, else zero -- the same precedence every other knob
@@ -498,10 +492,6 @@ class SimBaseNode(Node):
             + ("" if self.wire.instant else
                f", link {self.wire.delay * 1000:.0f} +/- "
                f"{self.wire.jitter * 1000:.0f} ms"))
-
-    def _cmd(self, msg):
-        self.cmd = (msg.linear.x, msg.linear.y, msg.angular.z)
-        self.cmd_time = self.get_clock().now()
 
     def _cmd_stamped(self, msg):
         self.cmd = (msg.twist.linear.x, msg.twist.linear.y, msg.twist.angular.z)

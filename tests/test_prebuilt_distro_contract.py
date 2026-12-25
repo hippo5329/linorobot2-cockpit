@@ -52,19 +52,20 @@ def test_the_builder_uses_that_command_rather_than_its_own():
         "build() invokes gen_firmware_header.py directly again, bypassing header_cmd().")
 
 
-def test_each_profile_image_defaults_to_stamped_on_every_distro():
-    """Unified contract: every release image defaults to stamped.
-
-    The firmware picks the type at boot from the env key `stamped_cmd_vel`,
-    defaulting to stamped when the key is absent -- on every distro, not
-    from FW_ROS_DISTRO. The host rule must agree: distro_stamps_cmd_vel is
-    True for every distro, and there are no unstamped distros left.
+def test_each_profile_image_is_twist_stamped_only_on_every_distro():
+    """Stamped-only contract: every release image subscribes to
+    TwistStamped on /cmd_vel and nothing else -- no env key, no runtime
+    toggle, not from FW_ROS_DISTRO. The host rule must agree:
+    distro_stamps_cmd_vel is True for every distro, and there are no
+    unstamped distros left.
     """
     import build_prebuilt
     from gen_firmware_header import distro_stamps_cmd_vel, UNSTAMPED_CMD_VEL_DISTROS
     assert UNSTAMPED_CMD_VEL_DISTROS == ()
     main = open(os.path.join(REPO_ROOT, "firmware", "src", "main.cpp")).read()
-    assert 'stamped_cmd_vel = envFlag("stamped_cmd_vel", true);' in main
+    assert 'envFlag("stamped_cmd_vel"' not in main
+    assert "twist_subscriber" not in main
+    assert 'topicName("cmd_vel_unstamped")' not in main
     assert "const bool unstamped" not in main
     for distro in ("jazzy", "lyrical", "rolling", "humble", "iron", "kilted", ""):
         assert distro_stamps_cmd_vel(distro) is True, distro

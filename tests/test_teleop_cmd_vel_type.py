@@ -1,9 +1,9 @@
 """Teleop has to speak the contract the firmware defaults to.
 
-Unified stamped contract (2026-12-25): /cmd_vel is TwistStamped on every
-distro -- jazzy, lyrical and rolling alike -- and the firmware subscribes
-TwistStamped on /cmd_vel with plain Twist on **/cmd_vel_unstamped**.
-`stamped_cmd_vel: auto` writes no env key; the firmware defaults to stamped.
+Stamped-only contract: /cmd_vel is TwistStamped on every distro -- jazzy,
+lyrical and rolling alike -- and the firmware subscribes to nothing else.
+Plain Twist is bridged host-side by scripts/twist_to_stamped.py
+(cmd_vel_unstamped -> cmd_vel); there is no `stamped_cmd_vel` env key.
 
 So both teleop paths publishing plain Twist on /cmd_vel unconditionally hit
 the wrong type on the right topic: dropped by the middleware, with nothing

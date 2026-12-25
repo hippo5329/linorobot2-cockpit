@@ -20,10 +20,11 @@ def test_cmd_vel_is_best_effort_keep_last_one():
     assert "qos.depth = 1;" in helper
     assert "RMW_QOS_POLICY_RELIABILITY_BEST_EFFORT" in helper
     assert "RMW_QOS_POLICY_HISTORY_KEEP_LAST" in helper
-    # every /cmd_vel subscription goes through it; none keeps rclc's default
+    # the one /cmd_vel subscription (TwistStamped only) goes through it;
+    # none keeps rclc's default
     create = MAIN[MAIN.index("bool createEntities()\n{"):MAIN.index("bool destroyEntities()\n{")]
     assert "rclc_subscription_init_default" not in create
-    assert create.count("cmdSubscriptionInit(") >= 2
+    assert create.count("cmdSubscriptionInit(") == 1
 
 
 def test_a_zero_timeout_udp_read_still_reads():

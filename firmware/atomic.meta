@@ -25,8 +25,8 @@
 #                        turns them all on. Running out of slots fails at
 #                        RUNTIME inside RCCHECK: a board that reboots in a
 #                        loop, not a build error anyone would catch.
-#   MAX_SUBSCRIPTIONS 2  main.cpp creates two (twist + twist_stamped) under
-#                        USE_STAMPED_CMD_VEL, one otherwise.
+#   MAX_SUBSCRIPTIONS 1  main.cpp creates one: TwistStamped on /cmd_vel
+#                        only (plain Twist is bridged host-side).
 #   MAX_SERVICES      0  no rclc_service_init anywhere in the firmware.
 #   MAX_CLIENTS       0  no rclc_client_init, and no parameter server.
 #   MAX_HISTORY       1  the client's static INPUT buffers, one pool shared by every
@@ -47,7 +47,7 @@
             "cmake-args": [
                 "-DRMW_UXRCE_MAX_NODES=1",
                 "-DRMW_UXRCE_MAX_PUBLISHERS=11",
-                "-DRMW_UXRCE_MAX_SUBSCRIPTIONS=2",
+                "-DRMW_UXRCE_MAX_SUBSCRIPTIONS=1",
                 "-DRMW_UXRCE_MAX_SERVICES=0",
                 "-DRMW_UXRCE_MAX_CLIENTS=0",
                 "-DRMW_UXRCE_MAX_HISTORY=1",

@@ -6,7 +6,8 @@
 // + datawriter XML creation (rt/<topic>, exact ROS 2 DDS type name, QoS
 // reliability/history/depth), subscriber + datareader XML creation,
 // uxr_sync_session time sync, publish helpers, and on_topic dispatch for
-// geometry_msgs/Twist and geometry_msgs/TwistStamped.
+// geometry_msgs/TwistStamped (the only /cmd_vel type; plain Twist is
+// bridged host-side by scripts/twist_to_stamped.py).
 //
 // Depends only on Micro-XRCE-DDS-Client + Micro-CDR + lino_xrce_msgs.h.
 // The default transport is POSIX UDP (host / Sim MCU). Board builds install
@@ -54,17 +55,12 @@ typedef struct {
     bool connected;
     int defer_depth; /* >0: publish/write prepare into the stream but do not flash */
     uint16_t next_id; /* per-type entity counter, starting at 1 */
-    /* Twist / TwistStamped dispatch */
-    void (*on_twist)(void *user, const geometry_msgs__msg__Twist *msg);
-    void *on_twist_user;
+    /* TwistStamped dispatch (the only /cmd_vel subscription) */
     void (*on_twist_stamped)(void *user, const geometry_msgs__msg__TwistStamped *msg);
     void *on_twist_stamped_user;
-    geometry_msgs__msg__Twist twist_in;
     geometry_msgs__msg__TwistStamped twist_stamped_in;
     char twist_stamped_frame[64];
-    uint16_t twist_request_id;
     uint16_t twist_stamped_request_id;
-    bool have_twist_request;
     bool have_twist_stamped_request;
 } lino_xrce_session_t;
 
@@ -102,8 +98,6 @@ bool lino_xrce_session_spin_until_data(lino_xrce_session_t *s, int timeout_ms);
 bool lino_xrce_session_sync(lino_xrce_session_t *s, int timeout_ms);
 int64_t lino_xrce_session_epoch_nanos(lino_xrce_session_t *s);
 bool lino_xrce_session_close(lino_xrce_session_t *s);
-void lino_xrce_session_set_twist_callback(lino_xrce_session_t *s,
-    void (*cb)(void *user, const geometry_msgs__msg__Twist *msg), void *user);
 void lino_xrce_session_set_twist_stamped_callback(lino_xrce_session_t *s,
     void (*cb)(void *user, const geometry_msgs__msg__TwistStamped *msg), void *user);
 
@@ -119,7 +113,6 @@ void lino_xrce_session_set_twist_stamped_callback(lino_xrce_session_t *s,
 #define LINO_DDS_RELATIVE_HUMIDITY "sensor_msgs::msg::dds_::RelativeHumidity_"
 #define LINO_DDS_UINT8_MULTI_ARRAY "std_msgs::msg::dds_::UInt8MultiArray_"
 #define LINO_DDS_UINT32_MULTI_ARRAY "std_msgs::msg::dds_::UInt32MultiArray_"
-#define LINO_DDS_TWIST "geometry_msgs::msg::dds_::Twist_"
 #define LINO_DDS_TWIST_STAMPED "geometry_msgs::msg::dds_::TwistStamped_"
 
 #ifdef __cplusplus

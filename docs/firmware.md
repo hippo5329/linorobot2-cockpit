@@ -123,8 +123,8 @@ on purpose.
 
 **`distro` is in the banner because the revision alone cannot identify an image.** With native
 `lino_xrce` every image is stamped `FW_ROS_DISTRO=native` (see *The ROS 2 distro is a run-time
-env property* below), so `distro=native` says the image links both `/cmd_vel` types and picks one
-at run time from the env partition's `stamped_cmd_vel` — it no longer names a per-distro build.
+env property* below), so `distro=native` says the image subscribes only to `TwistStamped` on
+`/cmd_vel` — it no longer names a per-distro build.
 Historically, before the native build, the release matrix was per-distro and
 `board_microros_distro` was fixed at link time, so `git=` was identical on the jazzy and lyrical
 halves and `mcu_probe.py` answered `up_to_date` for the wrong one; the banner field was added for
@@ -508,16 +508,16 @@ The firmware compiles directly against eProsima Micro-XRCE-DDS-Client + Micro-CD
 in-tree `lino_xrce` library (`firmware/common/lib/lino_xrce`), with generated CDR serializers.
 There is no `micro_ros_platformio` / `rclc` / `rmw_microxrcedds` build, no per-distro precompiled
 `libmicroros.a`, no `board_microros_distro`, and no `.meta` rebuild dance. Every image is stamped
-`FW_ROS_DISTRO=native` and links both `/cmd_vel` types; the type is chosen at run time from the
-4 KB `env` partition key `stamped_cmd_vel`, and the default is stamped on every distro:
-`TwistStamped` on `/cmd_vel` and plain `Twist` on `/cmd_vel_unstamped`. `scripts/mcu_env.py`
-writes the key only for an explicit `stamped_cmd_vel: true`/`false`; `auto` writes nothing, so
-switching distro needs neither a reflash nor an env rewrite — the env block is byte-identical
-across Jazzy, Lyrical and Rolling.
+`FW_ROS_DISTRO=native` and subscribes only to `TwistStamped` on `/cmd_vel` — there is no
+plain-`Twist` subscription and no `stamped_cmd_vel` env key (`scripts/mcu_env.py` writes none;
+a config entry is accepted and ignored). Plain `Twist` is bridged host-side by
+`scripts/twist_to_stamped.py` (`cmd_vel_unstamped` -> `cmd_vel`), launched by
+`launchers/bringup.launch.py`. Switching distro needs neither a reflash nor an env rewrite —
+the env block is byte-identical across Jazzy, Lyrical and Rolling.
 
 Releases therefore ship **one distro-independent binary per MCU**: six PlatformIO profiles —
 `pico`, `picow`, `pico2`, `pico2w`, `esp32`, `esp32s3` — plus one Arduino UNO Q Zephyr binary
-(`FW_ROS_DISTRO=native`, same run-time `stamped_cmd_vel` rule). The `*_lyrical` / `*_rolling`
+(`FW_ROS_DISTRO=native`, same stamped-only rule). The `*_lyrical` / `*_rolling`
 PlatformIO envs that remain in `firmware/platformio.ini` are thin aliases of the base envs and
 build the identical native image. The RP2 family is four of the six profiles: the plain
 `pico` / `pico2` (no radio, no `-D HAS_WIFI`) and the W boards `picow` / `pico2w` (CYW43, Wi-Fi
@@ -806,13 +806,12 @@ all (`device descriptor read/64, error -110`) and needing a physical BOOTSEL rep
 generates it per run and now pushes it to **every** box of the pair, the build box included; a
 manual `pio run` must do the same by hand.
 
-### The `/cmd_vel` wire contract is unified stamped, and the env can override it
-`/cmd_vel` is `TwistStamped` on **every** distro — Jazzy, Lyrical and Rolling alike — and plain
-`Twist` lives on `/cmd_vel_unstamped`. Both subscriptions are compiled into every image. At boot
-`main.cpp` defaults `stamped_cmd_vel` to `true` when the env key is absent, so one image and one
-env block serve every distro with zero env partition change; the env key `stamped_cmd_vel=0`
-(config `stamped_cmd_vel: false`) is the only opt-out, back to plain `Twist` on `/cmd_vel`.
-`mcu_env.py` writes the key only when the config says `true` or `false`; `auto` writes nothing.
+### The `/cmd_vel` wire contract is stamped-only
+`/cmd_vel` is `TwistStamped` on **every** distro — Jazzy, Lyrical and Rolling alike — and the
+firmware subscribes to nothing else: one XRCE subscription, no `stamped_cmd_vel` env key, no
+runtime toggle. Plain `Twist` publishers are bridged host-side by
+`scripts/twist_to_stamped.py` (`cmd_vel_unstamped` -> `cmd_vel`, launched by
+`bringup.launch.py`), so teleop tools keep working without a second firmware subscription.
 Until 2026-09-25 this was the `USE_STAMPED_CMD_VEL` macro, and before that `auto` fell through
 every truth test and silently meant *off*, so a lyrical image always listened for plain `Twist`.
 Getting it wrong is invisible: the type hashes differ, nav2 publishes into a topic nothing is

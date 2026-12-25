@@ -2,8 +2,8 @@
 
 Its STM32U585 image is built with Zephyr, not PlatformIO, so build_prebuilt.py never made
 it; scripts/package_unoq.py gives it the same archive and manifest shape, after the
-/cmd_vel contract check on its bytes. One native image links both /cmd_vel types and
-is stamped FW_ROS_DISTRO=native; the type is chosen at run time from the env block.
+/cmd_vel contract check on its bytes. One native image links TwistStamped only
+and is stamped FW_ROS_DISTRO=native.
 """
 import json
 import os
@@ -19,13 +19,13 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import package_unoq  # noqa: E402
 import build_prebuilt  # noqa: E402
 
-BOTH = b"\0geometry_msgs::msg::dds_::Twist_\0geometry_msgs::msg::dds_::TwistStamped_\0"
+STAMPED_ONLY = b"\0geometry_msgs::msg::dds_::TwistStamped_\0"
 
 
 def _build(tmp_path, stamp):
     z = tmp_path / "build-fw" / "zephyr"
     z.mkdir(parents=True)
-    img = b"\0" * 64 + BOTH + f"\0FW_ROS_DISTRO={stamp}\0".encode() + b"\0" * 64
+    img = b"\0" * 64 + STAMPED_ONLY + f"\0FW_ROS_DISTRO={stamp}\0".encode() + b"\0" * 64
     (z / "zephyr.bin").write_bytes(img)
     (z / "zephyr.elf").write_bytes(b"\x7fELF" + img)
     return str(tmp_path / "build-fw")
@@ -54,6 +54,19 @@ def test_a_distro_stamped_image_is_refused(tmp_path, prebuilt):
     with pytest.raises(SystemExit) as e:
         package_unoq.package(_build(tmp_path, "jazzy"))
     assert "FW_ROS_DISTRO=jazzy" in str(e.value)
+    assert not (prebuilt / "unoq").exists()
+
+
+def test_a_plain_twist_image_is_refused(tmp_path, prebuilt):
+    z = tmp_path / "build-fw" / "zephyr"
+    z.mkdir(parents=True)
+    img = (b"\0" * 64 + b"\0geometry_msgs::msg::dds_::Twist_\0"
+           + b"\0geometry_msgs::msg::dds_::TwistStamped_\0FW_ROS_DISTRO=native\0")
+    (z / "zephyr.bin").write_bytes(img)
+    (z / "zephyr.elf").write_bytes(b"\x7fELF" + img)
+    with pytest.raises(SystemExit) as e:
+        package_unoq.package(str(tmp_path / "build-fw"))
+    assert "TwistStamped-only" in str(e.value)
     assert not (prebuilt / "unoq").exists()
 
 

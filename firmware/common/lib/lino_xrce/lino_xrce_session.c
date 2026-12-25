@@ -130,9 +130,6 @@ static void on_topic(uxrSession *session, uxrObjectId object_id,
         s->twist_stamped_in.header.frame_id.capacity = sizeof(s->twist_stamped_frame);
         if (lino_xrce_deserialize_TwistStamped(ub, &s->twist_stamped_in) && s->on_twist_stamped)
             s->on_twist_stamped(s->on_twist_stamped_user, &s->twist_stamped_in);
-    } else if (s->have_twist_request && request_id == s->twist_request_id) {
-        if (lino_xrce_deserialize_Twist(ub, &s->twist_in) && s->on_twist)
-            s->on_twist(s->on_twist_user, &s->twist_in);
     }
 }
 
@@ -279,7 +276,6 @@ bool lino_xrce_session_create_subscriber(lino_xrce_session_t *s, const char *top
     uxr_flash_output_streams(&s->session);
     if (datareader_out) *datareader_out = dr_id;
     if (request_id_out) *request_id_out = req;
-    if (strcmp(dds_type, LINO_DDS_TWIST) == 0) { s->twist_request_id = req; s->have_twist_request = true; }
     if (strcmp(dds_type, LINO_DDS_TWIST_STAMPED) == 0) { s->twist_stamped_request_id = req; s->have_twist_stamped_request = true; }
     return true;
 }
@@ -356,9 +352,6 @@ bool lino_xrce_session_close(lino_xrce_session_t *s)
     s->connected = false;
     return ok;
 }
-void lino_xrce_session_set_twist_callback(lino_xrce_session_t *s,
-    void (*cb)(void *user, const geometry_msgs__msg__Twist *msg), void *user)
-{ s->on_twist = cb; s->on_twist_user = user; }
 void lino_xrce_session_set_twist_stamped_callback(lino_xrce_session_t *s,
     void (*cb)(void *user, const geometry_msgs__msg__TwistStamped *msg), void *user)
 { s->on_twist_stamped = cb; s->on_twist_stamped_user = user; }

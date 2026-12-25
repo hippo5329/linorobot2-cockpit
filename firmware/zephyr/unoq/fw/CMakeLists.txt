@@ -10,9 +10,9 @@ project(unoq_fw)
 #   XRCE_CLIENT_ROOT  Micro-XRCE-DDS-Client source tree (pinned, firmware/xrce_pins.env)
 #   MICRO_CDR_ROOT    Micro-CDR source tree (pinned, firmware/xrce_pins.env)
 # Native lino_xrce (Micro-XRCE-DDS-Client + Micro-CDR only): no
-# no micro-ROS Zephyr module, no rcl/rclc/rmw/rosidl, and ONE distro-independent
-# binary -- FW_ROS_DISTRO="native", /cmd_vel Twist vs TwistStamped chosen at
-# run time from the env block's `stamped_cmd_vel` (main.cpp), as on the boards.
+# micro-ROS Zephyr module, no rcl/rclc/rmw/rosidl, and ONE distro-independent
+# binary -- FW_ROS_DISTRO="native", /cmd_vel TwistStamped only (main.cpp),
+# as on the boards.
 foreach(v FIRMWARE_ROOT LINO_HEADER LINO_LIBDEPS XRCE_CLIENT_ROOT MICRO_CDR_ROOT)
   if(NOT DEFINED ${v})
     message(FATAL_ERROR "${v} is not set (see build.sh)")

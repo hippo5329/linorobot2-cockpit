@@ -50,7 +50,6 @@
 #include <std_msgs/msg/u_int32_multi_array.h>
 #include "uart_link.h"
 #endif
-#include <geometry_msgs/msg/twist.h>
 #include <geometry_msgs/msg/twist_stamped.h>
 #include <geometry_msgs/msg/vector3.h>
 
@@ -230,19 +229,14 @@ static bool best_effort = true;
 rcl_publisher_t odom_publisher;
 rcl_publisher_t imu_publisher;
 rcl_publisher_t mag_publisher;
-// /cmd_vel is geometry_msgs/TwistStamped on every distro (jazzy, lyrical and
-// rolling alike), chosen at BOOT from the env (`stamped_cmd_vel`), not by the
-// build. The default is stamped: with the key absent the firmware subscribes
-// TwistStamped on /cmd_vel and plain Twist on /cmd_vel_unstamped, so one
-// image and one env block serve every distro with zero env partition change.
-// An explicit env `stamped_cmd_vel=0` (config `stamped_cmd_vel: false`) is
-// the only opt-out, back to plain Twist on /cmd_vel. A base subscribed to
-// the other type never moves ("Failed to make progress").
-static bool stamped_cmd_vel = true;
+// /cmd_vel is geometry_msgs/TwistStamped ONLY, on every distro (jazzy,
+// lyrical and rolling alike). There is no plain-Twist subscription and no
+// env toggle: plain `Twist` publishers are bridged host-side by
+// scripts/twist_to_stamped.py (cmd_vel_unstamped -> cmd_vel). A base
+// subscribed to the other type never moves ("Failed to make progress").
 rcl_subscription_t twist_stamped_subscriber;
 geometry_msgs__msg__TwistStamped twist_stamped_msg;
 static char twist_stamped_frame_id[64];
-rcl_subscription_t twist_subscriber;
 rcl_publisher_t battery_publisher;
 // The forward hazard stop. `USE_SAFETY_STOP` guarded all of this and was
 // emitted by nothing -- not gen_firmware_header.py, not platformio.ini, not any
@@ -790,7 +784,6 @@ void moveBase();
 void publishData();
 static void reportSampleAge();
 void controlCallback(rcl_timer_t * timer, int64_t last_call_time);
-void twistCallback(const void * msgin);
 void twistStampedCallback(const void * msgin);
 
 static AppMode app_mode = APP_BASE;
@@ -1578,15 +1571,8 @@ void setup()
         battery_dip = 1.0f - pct / 100.0f;
     }
     best_effort = envFlag("best_effort", true);
-    {
-        // Runtime selection, not compile-time: the env partition's
-        // `stamped_cmd_vel` decides Twist vs TwistStamped, so one native
-        // binary serves Jazzy, Lyrical and Rolling. The default is stamped
-        // on every distro: with the key absent (the `auto` case -- mcu_env
-        // writes nothing), /cmd_vel is TwistStamped and /cmd_vel_unstamped
-        // is plain Twist. Only an explicit `stamped_cmd_vel=0` opts out.
-        stamped_cmd_vel = envFlag("stamped_cmd_vel", true);
-    }
+    // /cmd_vel is TwistStamped only (see twist_stamped_subscriber): no env
+    // key selects a type, and mcu_env writes no `stamped_cmd_vel` key.
     if (env_present)
     {
         pressure_msg.header.frame_id = micro_ros_string_utilities_set(pressure_msg.header.frame_id, envPrefixed("base_link"));
@@ -2050,15 +2036,6 @@ void twistStampedCallback(const void * msgin)
 #endif
 }
 
-void twistCallback(const void * msgin) 
-{
-    (void)msgin;
-    diagCount(DIAG_CMD);
-    ledWrite(!ledRead());
-
-    prev_cmd_time = millis();
-}
-
 // /cmd_vel is subscribed BEST EFFORT, keep-last 1. rclc's default (reliable, keep-last 10)
 // is the wrong pair for a board built with RMW_UXRCE_MAX_HISTORY=1: the client has ONE
 // static input buffer, shared by every subscription, and with depth 10 a command arriving
@@ -2248,11 +2225,10 @@ bool createEntities()
     std_msgs__msg__UInt32MultiArray__init(&mcu_stats_msg);
     mcu_stats_ready = true;
 #endif
-    size_t executor_handles = 2;
-    if (stamped_cmd_vel) {
-    // create stamped twist subscriber for Nav2 on /cmd_vel
-    RCCHECK(cmdSubscriptionInit( 
-        &twist_stamped_subscriber, 
+    // The one /cmd_vel subscription: TwistStamped only. Plain Twist is
+    // bridged host-side (scripts/twist_to_stamped.py), never subscribed here.
+    RCCHECK(cmdSubscriptionInit(
+        &twist_stamped_subscriber,
         &node,
         ROSIDL_GET_MSG_TYPE_SUPPORT(geometry_msgs, msg, TwistStamped),
         topicName("cmd_vel")
@@ -2261,24 +2237,7 @@ bool createEntities()
     twist_stamped_msg.header.frame_id.data = twist_stamped_frame_id;
     twist_stamped_msg.header.frame_id.size = 0;
     twist_stamped_msg.header.frame_id.capacity = sizeof(twist_stamped_frame_id);
-
-    // create unstamped fallback subscriber on /cmd_vel_unstamped for legacy teleop tools
-    RCCHECK(cmdSubscriptionInit( 
-        &twist_subscriber, 
-        &node,
-        ROSIDL_GET_MSG_TYPE_SUPPORT(geometry_msgs, msg, Twist),
-        topicName("cmd_vel_unstamped")
-    ));
-    executor_handles = 3;
-    } else {
-    // create standard unstamped twist command subscriber on /cmd_vel
-    RCCHECK(cmdSubscriptionInit( 
-        &twist_subscriber, 
-        &node,
-        ROSIDL_GET_MSG_TYPE_SUPPORT(geometry_msgs, msg, Twist),
-        topicName("cmd_vel")
-    ));
-    }
+    size_t executor_handles = 2;  // the stamped subscription + the control timer
     // create timer for actuating the motors at 50 Hz (1000/20)
     const unsigned int control_timeout = 20;
     RCCHECK(rclc_timer_init_default2( 
@@ -2290,19 +2249,11 @@ bool createEntities()
     ));
     *executor = rclc_executor_get_zero_initialized_executor();
     RCCHECK(rclc_executor_init(executor, &support.context, executor_handles, & allocator));
-    if (stamped_cmd_vel)
     RCCHECK(rclc_executor_add_subscription(
-        executor, 
-        &twist_stamped_subscriber, 
-        &twist_stamped_msg, 
-        &twistStampedCallback, 
-        ON_NEW_DATA
-    ));
-    RCCHECK(rclc_executor_add_subscription(
-        executor, 
-        &twist_subscriber, 
-        &twist_msg, 
-        &twistCallback, 
+        executor,
+        &twist_stamped_subscriber,
+        &twist_stamped_msg,
+        &twistStampedCallback,
         ON_NEW_DATA
     ));
     RCCHECK(rclc_executor_add_timer(executor, &control_timer));
@@ -2403,9 +2354,7 @@ bool destroyEntities()
         RCSOFTCHECK(rcl_publisher_fini(&mcu_stats_publisher, &node));
     }
 #endif
-    if (stamped_cmd_vel)
-        RCSOFTCHECK(rcl_subscription_fini(&twist_stamped_subscriber, &node));
-    RCSOFTCHECK(rcl_subscription_fini(&twist_subscriber, &node));
+    RCSOFTCHECK(rcl_subscription_fini(&twist_stamped_subscriber, &node));
     RCSOFTCHECK(rcl_timer_fini(&control_timer));
     RCSOFTCHECK(rclc_executor_fini(executor));
     RCSOFTCHECK(rcl_node_fini(&node))

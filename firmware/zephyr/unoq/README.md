@@ -9,10 +9,10 @@ this chip). Native `lino_xrce` (Micro-XRCE-DDS-Client + Micro-CDR, pinned in
 - `fw/` -- the linorobot2 firmware itself (`firmware/src/main.cpp`, `common/lib`,
   `src/tools`), compiled unmodified against `fw/shim/` (the Arduino surface it
   uses). One distro-independent binary: `FW_ROS_DISTRO="native"`, and
-  `/cmd_vel` defaults to `TwistStamped` (plain `Twist` on `/cmd_vel_unstamped`)
-  on every distro -- the env block's `stamped_cmd_vel` only overrides it when
-  explicitly set, so the same image and env block serve Jazzy, Lyrical and
-  Rolling with no per-distro change.
+  `/cmd_vel` is `TwistStamped` only on every distro -- no `stamped_cmd_vel`
+  env key; plain `Twist` is bridged host-side by
+  `scripts/twist_to_stamped.py`. The same image and env block serve Jazzy,
+  Lyrical and Rolling with no per-distro change.
 - `fw/src/lino_xrce_zephyr_transport.cpp` -- the Zephyr CustomTransports
   (framing=true) on the interrupt-driven lpuart1 link (`uart_link.cpp`,
   `/dev/ttyHS1` on the QRB2210). Time sync is the session's `TimeSyncWithCb`

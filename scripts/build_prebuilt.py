@@ -26,8 +26,7 @@ build WITHOUT -D HAS_WIFI, so no Wi-Fi / syslog / OTA code is compiled at all
 RP2350B with a radio and runs the pico2w image.
 
 Distro is NOT a configuration either (Phase 3/5): the native lino_xrce
-build links both /cmd_vel types and stamps FW_ROS_DISTRO=native, with the
-type chosen at run time from the env partition's stamped_cmd_vel. One
+build links TwistStamped only and stamps FW_ROS_DISTRO=native. One
 distro-independent profile per board -- no jazzy/lyrical/rolling
 multiplication:
 
@@ -217,9 +216,9 @@ def header_cmd(mcu, distro):
 
     A function rather than three lines inline, because the --distro argument
     names the image's contract and nothing downstream can detect it being wrong.
-    Native images pass --distro native. `stamped_cmd_vel: auto` (what EVERY
-    robot config says) is now unified: the firmware defaults to stamped on
-    every distro, so no per-distro resolution happens here. Historically,
+    Native images pass --distro native. The firmware subscribes to
+    TwistStamped only, on every distro, so no per-distro resolution happens
+    here. Historically,
     omitting the flag shipped all four -lyrical images subscribing to plain
     Twist while nav2 >= kilted publishes /cmd_vel as TwistStamped: a board
     that links, flashes, enumerates, publishes odometry at 50 Hz, and never
@@ -278,30 +277,32 @@ def image_words(path):
 def check_cmd_vel_contract(profile, img, distro):
     """The /cmd_vel contract, checked on the ARTIFACT before it is published.
 
-    Native (Phase 3/5): every image links BOTH /cmd_vel types under their
-    DDS type names (lino_xrce_session.h LINO_DDS_TWIST /
-    LINO_DDS_TWIST_STAMPED) and is stamped FW_ROS_DISTRO=native; the type a
-    board subscribes is chosen at run time from the env partition's
-    `stamped_cmd_vel`, so one image serves jazzy, lyrical and rolling.
-    A distro-stamped image (FW_ROS_DISTRO=jazzy/lyrical/rolling) or a
-    missing type fails here, before it can be published.
+    Stamped-only: every image links TwistStamped (lino_xrce_session.h
+    LINO_DDS_TWIST_STAMPED) and is stamped FW_ROS_DISTRO=native, so one
+    image serves jazzy, lyrical and rolling. A plain-Twist DDS type
+    (LINO_DDS_TWIST) must NOT be linked -- the firmware subscribes to
+    nothing else, and plain Twist is bridged host-side. A distro-stamped
+    image (FW_ROS_DISTRO=jazzy/lyrical/rolling) or a missing TwistStamped
+    fails here, before it can be published.
     """
     words = image_words(img)
-    missing = [t for t in ("geometry_msgs::msg::dds_::Twist_",
-                           "geometry_msgs::msg::dds_::TwistStamped_")
-               if t not in words]
-    if missing:
+    if "geometry_msgs::msg::dds_::TwistStamped_" not in words:
         raise SystemExit(
-            f"{profile}: the image does not link {', '.join(missing)}. "
-            f"/cmd_vel is chosen at run time, so every image needs both; "
-            f"a board told to use the missing one would never move.")
+            f"{profile}: the image does not link "
+            f"geometry_msgs::msg::dds_::TwistStamped_. "
+            f"/cmd_vel is TwistStamped only, so a board without it would never move.")
+    if "geometry_msgs::msg::dds_::Twist_" in words:
+        raise SystemExit(
+            f"{profile}: the image links the plain-Twist DDS type "
+            f"geometry_msgs::msg::dds_::Twist_, but the firmware is "
+            f"TwistStamped-only (plain Twist is bridged host-side).")
     stamps = sorted(w for w in words if w.startswith("FW_ROS_DISTRO="))
     if stamps != ["FW_ROS_DISTRO=native"]:
         raise SystemExit(
             f"{profile}: built as a distro-independent image, but the image is stamped "
             f"{stamps or 'with no distro'}. Its /cmd_vel default follows that stamp, "
             f"so a distro-stamped image would not serve every distro.")
-    print(f"  /cmd_vel contract ok (native: both types linked, run-time stamped_cmd_vel)",
+    print(f"  /cmd_vel contract ok (native: TwistStamped only)",
           flush=True)
 
 

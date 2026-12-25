@@ -94,20 +94,17 @@ def test_generated_bare_config_is_pinless(reference):
             assert absent not in m, (mcu, absent)
 
 
-def test_stamped_cmd_vel_is_a_distro_fact_the_firmware_keeps(reference):
-    """No macro: the firmware defaults to stamped on every distro, the env
-    overrides only when explicitly set; `auto` writes no env key."""
+def test_stamped_cmd_vel_is_never_an_env_key(reference):
+    """No macro and no env key: the firmware is TwistStamped-only, so
+    mcu_env writes no `stamped_cmd_vel` for any config value."""
     import mcu_env
     for distro in ("jazzy", "lyrical", "rolling"):
         assert "USE_STAMPED_CMD_VEL" not in _header(reference, "pico2_mecanum", distro)
     params = reference("pico2_mecanum")
     params["base_controller"].pop("stamped_cmd_vel", None)
-    params.setdefault("kinematics", {})["stamped_cmd_vel"] = "auto"
-    assert "stamped_cmd_vel" not in mcu_env.hardware_env(params), "auto is the firmware's default"
-    params["kinematics"]["stamped_cmd_vel"] = True
-    assert mcu_env.hardware_env(params)["stamped_cmd_vel"] == "1"
-    params["kinematics"]["stamped_cmd_vel"] = False
-    assert mcu_env.hardware_env(params)["stamped_cmd_vel"] == "0"
+    for value in ("auto", True, False):
+        params.setdefault("kinematics", {})["stamped_cmd_vel"] = value
+        assert "stamped_cmd_vel" not in mcu_env.hardware_env(params), value
 
 
 def test_wifi_capability_is_compiled_from_the_config(reference):

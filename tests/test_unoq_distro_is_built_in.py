@@ -1,8 +1,8 @@
 """The UNO Q's Zephyr image is one distro-independent binary (native lino_xrce).
 
-FW_ROS_DISTRO is "native", never a distro: /cmd_vel Twist vs TwistStamped is
-chosen at run time from the env block's `stamped_cmd_vel`, so the same image
-serves Jazzy, Lyrical and Rolling without reflashing. The build takes no
+FW_ROS_DISTRO is "native", never a distro: /cmd_vel is TwistStamped only,
+so the same image serves Jazzy, Lyrical and Rolling without reflashing.
+The build takes no
 MICROROS_DISTRO, clones no micro_ros_zephyr_module, and runs no
 microros_lyrical.py.
 """

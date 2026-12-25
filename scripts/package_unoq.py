@@ -9,11 +9,10 @@ zephyr.elf and zephyr.bin and writes firmware/prebuilt/unoq/ with the same
 manifest shape the other profiles have, and with --dist the
 linorobot2-firmware-unoq.tar.gz a release attaches.
 
-One distro-independent image (native lino_xrce, FW_ROS_DISTRO=native): both
-/cmd_vel types are linked and the type is chosen at run time from the env
-block's `stamped_cmd_vel`, so there is no unoq-<distro> split. The image is
-checked before it is packaged, on its bytes: both types linked, and its
-FW_ROS_DISTRO stamp equal to "native".
+One distro-independent image (native lino_xrce, FW_ROS_DISTRO=native):
+TwistStamped only on /cmd_vel, so there is no unoq-<distro> split. The
+image is checked before it is packaged, on its bytes: TwistStamped linked,
+no plain-Twist DDS type, and its FW_ROS_DISTRO stamp equal to "native".
 """
 import argparse
 import json
@@ -31,25 +30,27 @@ ENV_OFFSET = "0x081FE000"   # the last 8 KB page of the 2 MB flash (fw/app.overl
 
 
 def check_native_cmd_vel_contract(profile, img):
-    # Native lino_xrce links the DDS type names (lino_xrce_session.h
-    # LINO_DDS_TWIST / LINO_DDS_TWIST_STAMPED), not the rosidl names the
-    # micro-ROS build carried.
+    # Native lino_xrce links the DDS type name (lino_xrce_session.h
+    # LINO_DDS_TWIST_STAMPED), not the rosidl names the micro-ROS build
+    # carried. Stamped-only: no plain-Twist DDS type.
     words = bp.image_words(img)
-    missing = [t for t in ("geometry_msgs::msg::dds_::Twist_",
-                           "geometry_msgs::msg::dds_::TwistStamped_")
-               if t not in words]
-    if missing:
+    if "geometry_msgs::msg::dds_::TwistStamped_" not in words:
         raise SystemExit(
-            f"{profile}: the image does not link {', '.join(missing)}. "
-            "/cmd_vel is chosen at run time, so every image needs both; "
-            "a board told to use the missing one would never move.")
+            f"{profile}: the image does not link "
+            f"geometry_msgs::msg::dds_::TwistStamped_. "
+            f"/cmd_vel is TwistStamped only, so a board without it would never move.")
+    if "geometry_msgs::msg::dds_::Twist_" in words:
+        raise SystemExit(
+            f"{profile}: the image links the plain-Twist DDS type "
+            f"geometry_msgs::msg::dds_::Twist_, but the firmware is "
+            f"TwistStamped-only (plain Twist is bridged host-side).")
     stamps = sorted(w for w in words if w.startswith("FW_ROS_DISTRO="))
     if stamps != ["FW_ROS_DISTRO=native"]:
         raise SystemExit(
             f"{profile}: built as a distro-independent image, but the image is stamped "
             f"{stamps or 'with no distro'}. Its /cmd_vel default follows that stamp, "
             "so a distro-stamped image would not serve every distro.")
-    print("  /cmd_vel contract ok (native: both types linked, run-time stamped_cmd_vel)",
+    print("  /cmd_vel contract ok (native: TwistStamped only)",
           flush=True)
 
 
@@ -90,9 +91,9 @@ def package(build_dir, dist=None):
             "offset": ENV_OFFSET,
             "note": "Wi-Fi keys and addresses are NOT in this image. Build the env block with "
                     f"scripts/mcu_env.py and write it at {ENV_OFFSET}; reflashing the application "
-                    "never disturbs it. /cmd_vel defaults to TwistStamped on every distro "
-                    "(plain Twist on /cmd_vel_unstamped); the env block's stamped_cmd_vel "
-                    "only overrides it when explicitly set -- no reflash or env change per distro.",
+                    "never disturbs it. /cmd_vel is TwistStamped only on every distro "
+                    "(plain Twist is bridged host-side on cmd_vel_unstamped) -- no "
+                    "reflash or env change per distro.",
         },
     }
     with open(os.path.join(out_dir, "manifest.json"), "w") as fh:

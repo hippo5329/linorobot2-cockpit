@@ -248,15 +248,17 @@ def test_stamped_cmd_vel_auto_omitted_when_ros_distro_unset_or_unknown(monkeypat
     assert "stamped_cmd_vel" not in mcu_env.hardware_env(_auto_params())
 
 
-def test_stamped_cmd_vel_explicit_yaml_overrides_auto(monkeypatch):
-    # Explicit true/false/1/0/yes/no in YAML wins over ROS_DISTRO.
-    monkeypatch.setenv("ROS_DISTRO", "jazzy")
-    assert mcu_env.hardware_env({"kinematics": {"stamped_cmd_vel": True}})["stamped_cmd_vel"] == "1"
-    assert mcu_env.hardware_env({"kinematics": {"stamped_cmd_vel": "yes"}})["stamped_cmd_vel"] == "1"
-    monkeypatch.setenv("ROS_DISTRO", "lyrical")
-    assert mcu_env.hardware_env({"kinematics": {"stamped_cmd_vel": False}})["stamped_cmd_vel"] == "0"
-    assert mcu_env.hardware_env({"kinematics": {"stamped_cmd_vel": "0"}})["stamped_cmd_vel"] == "0"
-    # base_controller spelling takes precedence over kinematics, as before.
+def test_stamped_cmd_vel_is_never_written_even_when_explicit(monkeypatch):
+    # Stamped-only firmware: there is no env key to write. A config entry
+    # (auto/true/false/1/0/yes/no, in kinematics or base_controller) is
+    # accepted for backward compatibility and ignored -- never written.
+    for value in (True, False, "yes", "no", "1", "0", "auto", "true", "false"):
+        monkeypatch.setenv("ROS_DISTRO", "jazzy")
+        assert "stamped_cmd_vel" not in mcu_env.hardware_env(
+            {"kinematics": {"stamped_cmd_vel": value}}), value
+        monkeypatch.setenv("ROS_DISTRO", "lyrical")
+        assert "stamped_cmd_vel" not in mcu_env.hardware_env(
+            {"base_controller": {"stamped_cmd_vel": value}}), value
     params = {"base_controller": {"stamped_cmd_vel": "false"},
               "kinematics": {"stamped_cmd_vel": "auto"}}
-    assert mcu_env.hardware_env(params)["stamped_cmd_vel"] == "0"
+    assert "stamped_cmd_vel" not in mcu_env.hardware_env(params)

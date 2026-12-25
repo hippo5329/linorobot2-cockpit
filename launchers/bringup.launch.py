@@ -626,12 +626,22 @@ def launch_setup(context, *args, **kwargs):
             arguments=[os.path.join(REPO_ROOT, "scripts", "sim_base_node.py")],
             name="sim_base_node",
             output="screen",
-            # The same config the rest of this launch was built from, and the
-            # same Twist-vs-TwistStamped decision Nav2 is making: unified
-            # stamped on every distro (jazzy, lyrical, rolling), matching
-            # sim_base_node's default and the firmware's. A base subscribing
-            # to the wrong one is silently deaf.
-            parameters=[{"params": config_file, "stamped_cmd_vel": True}],
+            # The same config the rest of this launch was built from.
+            # sim_base_node subscribes to TwistStamped on cmd_vel only,
+            # exactly like the firmware.
+            parameters=[{"params": config_file}],
+        ),
+        # 2c. Plain Twist -> TwistStamped bridge. The firmware (and
+        # sim_base_node) subscribe ONLY to TwistStamped on cmd_vel; this
+        # helper stamps plain Twist from cmd_vel_unstamped so teleop
+        # tools keep working. Relative topic names, so under a namespace
+        # it bridges <ns>/cmd_vel_unstamped -> <ns>/cmd_vel.
+        Node(
+            executable=sys.executable,
+            arguments=[os.path.join(REPO_ROOT, "scripts", "twist_to_stamped.py")],
+            name="twist_to_stamped",
+            output="screen",
+            parameters=[{"frame_id": frame_prefix + "base_footprint"}],
         ),
         # 3. Micro-ROS Agent (Serial or UDP)
         # ExecuteProcess, not Node, on purpose: launch_ros always appends "--ros-args"

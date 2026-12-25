@@ -90,17 +90,9 @@ WiFiUDP g_wifi_udp;
 
 enum Kind {
     K_ODOMETRY, K_IMU, K_MAG, K_BATTERY, K_BOOL, K_RANGE, K_PRESSURE,
-    K_TEMPERATURE, K_HUMIDITY, K_U8, K_U32, K_TWIST, K_TWIST_STAMPED
+    K_TEMPERATURE, K_HUMIDITY, K_U8, K_U32, K_TWIST_STAMPED
 };
 
-void on_twist(void *user, const geometry_msgs__msg__Twist *msg)
-{
-    rcl_subscription_t *sub = (rcl_subscription_t *)user;
-    if (sub && sub->msg_out) {
-        *(geometry_msgs__msg__Twist *)sub->msg_out = *msg;
-        sub->pending = true;
-    }
-}
 void on_twist_stamped(void *user, const geometry_msgs__msg__TwistStamped *msg)
 {
     rcl_subscription_t *sub = (rcl_subscription_t *)user;
@@ -153,7 +145,6 @@ bool install_session_transport(void)
 #else
     lino_xrce_session_init(&g_session, g_agent_ip, g_agent_port, (uint16_t)g_domain_id, 0x4C494E4F);
 #endif
-    lino_xrce_session_set_twist_callback(&g_session, on_twist, nullptr);
     lino_xrce_session_set_twist_stamped_callback(&g_session, on_twist_stamped, nullptr);
     return true;
 }
@@ -189,7 +180,8 @@ TS_DEF(Temperature, LINO_DDS_TEMPERATURE, K_TEMPERATURE, lino_xrce_serialize_Tem
 TS_DEF(RelativeHumidity, LINO_DDS_RELATIVE_HUMIDITY, K_HUMIDITY, lino_xrce_serialize_RelativeHumidity)
 TS_DEF(UInt8MultiArray, LINO_DDS_UINT8_MULTI_ARRAY, K_U8, lino_xrce_serialize_UInt8MultiArray)
 TS_DEF(UInt32MultiArray, LINO_DDS_UINT32_MULTI_ARRAY, K_U32, lino_xrce_serialize_UInt32MultiArray)
-TS_DEF(Twist, LINO_DDS_TWIST, K_TWIST, lino_xrce_serialize_Twist)
+// No plain-Twist entity: /cmd_vel is TwistStamped only. The Twist codec
+// (lino_xrce_serialize_Twist) stays -- TwistStamped and Odometry embed it.
 TS_DEF(TwistStamped, LINO_DDS_TWIST_STAMPED, K_TWIST_STAMPED, lino_xrce_serialize_TwistStamped)
 
 rcl_allocator_t rcl_get_default_allocator(void) { rcl_allocator_t a{}; return a; }
@@ -261,7 +253,6 @@ static rcl_ret_t init_sub(rcl_subscription_t *sub, const rosidl_message_type_sup
         return RCL_RET_ERROR;
     sub->datareader = dr; sub->valid = true;
     // Bind the session dispatch to this subscription object.
-    if (ts->kind == K_TWIST) lino_xrce_session_set_twist_callback(&g_session, on_twist, sub);
     if (ts->kind == K_TWIST_STAMPED) lino_xrce_session_set_twist_stamped_callback(&g_session, on_twist_stamped, sub);
     return RCL_RET_OK;
 }

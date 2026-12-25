@@ -2084,31 +2084,14 @@ def flash_unoq(prebuilt_dir: str, params_path: str, mode: str, firmware: bool,
                distro: str = None) -> bool:
     """The env block, built from this config, and the application when asked, over SWD.
 
-    The image is distro-independent and the contract is unified stamped:
-    `auto` writes no stamped_cmd_vel key (the firmware defaults to
-    TwistStamped on /cmd_vel), so the env block is identical across
-    distros. Only an explicit config pin is written.
+    The image is distro-independent and the firmware is stamped-only:
+    mcu_env writes no `stamped_cmd_vel` key, so the env block is identical
+    across distros. `distro` is accepted for callers and unused.
     """
     import unoq_swd
     env_bin = os.path.join(tempfile.gettempdir(), f"lino_unoq_env_{os.getpid()}.bin")
     cmd = [sys.executable, os.path.join(REPO_ROOT, "scripts", "mcu_env.py"), "build",
            "--params", os.path.abspath(params_path), "--out", env_bin, "--set", "app=base"]
-    if distro:
-        try:
-            import yaml as _yaml
-            with open(params_path) as _fh:
-                cfg = _yaml.safe_load(_fh)
-        except Exception:
-            cfg = None
-        pinned = None
-        if isinstance(cfg, dict):
-            pinned = (cfg.get("base_controller") or {}).get("stamped_cmd_vel")
-            if pinned in (None, "auto", ""):
-                pinned = (cfg.get("kinematics") or {}).get("stamped_cmd_vel")
-        if pinned not in (None, "auto", ""):
-            cmd += ["--set", f"stamped_cmd_vel={str(pinned).lower() in ('true', '1', 'yes')}"]
-        # else: `auto` -- write nothing; firmware defaults to stamped on
-        # every distro, keeping the env block byte-identical across distros.
     sensors = sensors_for_mode(mode)
     if sensors:
         cmd += ["--sensors", sensors]

@@ -6,10 +6,9 @@
 #
 # One distro-independent binary: Micro-XRCE-DDS-Client + Micro-CDR (repos from
 # firmware/xrce_pins.env) over the lpuart1 CustomTransport, FW_ROS_DISTRO
-# "native". /cmd_vel Twist vs TwistStamped is chosen at run time from the env
-# block's `stamped_cmd_vel`, so the same image serves Jazzy, Lyrical and
-# Rolling -- flash once, rewrite only the env block per distro. No
-# no micro-ROS Zephyr module, no lyrical patcher, no per-distro build.
+# "native". /cmd_vel is TwistStamped only, so the same image serves Jazzy,
+# Lyrical and Rolling -- flash once, no env change per distro. No
+# micro-ROS Zephyr module, no lyrical patcher, no per-distro build.
 #
 # fw needs LINO_LIBDEPS=<dir> from firmware/host/fetch_libdeps.py (I2Cdevlib,
 # SparkFun BNO080): it is fetched with pio, which this build does not carry.
@@ -37,8 +36,8 @@ mkdir -p "$WORK/firmware"
 ( cd "$HERE/../.." && tar -c --exclude=zephyr --exclude=prebuilt --exclude=.pio . ) | tar -x -C "$WORK/firmware"
 cp -r "$LINO_LIBDEPS" "$WORK/libdeps"
 # The header's fallback layer only: the env block (written at flash time)
-# carries the robot, and `stamped_cmd_vel: auto` in it is resolved by the
-# flasher from the run's distro, not by this build.
+# carries the robot; /cmd_vel is TwistStamped only, so no distro
+# resolution happens here.
 python3 "$HERE/../../../scripts/gen_firmware_header.py" --mcu unoq --no-embed-secrets \
     --out "$WORK/unoq_header.h" >/dev/null
 REV=${FW_GIT_REV:-$(git -C "$HERE" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)}   # from the caller when the tree is a copy

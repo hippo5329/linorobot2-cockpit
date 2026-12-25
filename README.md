@@ -14,7 +14,7 @@ browser on the network.
   SLAM and Nav2 through to a saved map.
 - **Simulation first:** a bare board with nothing wired, or no board at all, runs the real firmware with
   simulated motors, IMU and LiDAR, so the whole stack works before you build anything.
-- **No compiling:** releases ship one distro-independent firmware binary per supported microcontroller (six PlatformIO profiles plus one UNO Q Zephyr binary) and multi-arch Docker images for Jazzy, Lyrical and Rolling. Switching ROS 2 distro requires no reflash and no `env` partition change: `/cmd_vel` is `TwistStamped` on every distro (plain `Twist` on `/cmd_vel_unstamped`), and the firmware defaults to stamped when `stamped_cmd_vel` is unset.
+- **No compiling:** releases ship one distro-independent firmware binary per supported microcontroller (six PlatformIO profiles plus one UNO Q Zephyr binary) and multi-arch Docker images for Jazzy, Lyrical and Rolling. Switching ROS 2 distro requires no reflash and no `env` partition change: the firmware subscribes only to `TwistStamped` on `/cmd_vel` on every distro, and a host-side helper (`scripts/twist_to_stamped.py`, launched by `bringup.launch.py`) stamps plain `Twist` from `/cmd_vel_unstamped` for teleop tools.
 - **One YAML file per robot**, kept in your own git repository in `~/linorobot2-config/`.
 
 ## Quick start

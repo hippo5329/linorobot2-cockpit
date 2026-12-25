@@ -72,11 +72,11 @@ def env(config_file: str, agent_port: int = 8888, lidar_port: int = 8889, world=
     """
     e = mcu_env.env_from_config(config_file, cockpit_paths.secrets_path(), "127.0.0.1")
     mcu_env.apply_sensor_mode(e, "sim", config_file, holds_map=bool(world and world[0]))
-    # Single native binary, unified stamped contract: `auto` writes no
-    # `stamped_cmd_vel` key at all -- the firmware defaults to stamped
-    # (TwistStamped on /cmd_vel, plain Twist on /cmd_vel_unstamped) on every
-    # distro, so the env block is identical across jazzy/lyrical/rolling.
-    # An explicit config pin already present in `e` is left untouched.
+    # Single native binary, stamped-only contract: the firmware subscribes
+    # only to TwistStamped on /cmd_vel and mcu_env writes no
+    # `stamped_cmd_vel` key at all, so the env block is identical across
+    # jazzy/lyrical/rolling. Plain Twist is bridged host-side by
+    # scripts/twist_to_stamped.py (cmd_vel_unstamped -> cmd_vel).
     e.update({
         # The stack's own domain: the robot's `domain_id`, else this process's
         # ROS_DOMAIN_ID (cockpit_paths.robot_domain_id, which mcu_env already

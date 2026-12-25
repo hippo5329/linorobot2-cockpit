@@ -88,7 +88,6 @@ const rosidl_message_type_support_t *lino_xrce_type_support_Temperature(void);
 const rosidl_message_type_support_t *lino_xrce_type_support_RelativeHumidity(void);
 const rosidl_message_type_support_t *lino_xrce_type_support_UInt8MultiArray(void);
 const rosidl_message_type_support_t *lino_xrce_type_support_UInt32MultiArray(void);
-const rosidl_message_type_support_t *lino_xrce_type_support_Twist(void);
 const rosidl_message_type_support_t *lino_xrce_type_support_TwistStamped(void);
 
 #ifdef __cplusplus
