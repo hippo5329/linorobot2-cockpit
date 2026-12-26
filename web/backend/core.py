@@ -24,6 +24,7 @@ import side effect. A handler that is ALSO called internally stays here in core
 
 import collections
 import glob
+import json
 import os
 import re
 import shutil

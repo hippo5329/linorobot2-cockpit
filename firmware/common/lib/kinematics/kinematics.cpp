@@ -14,6 +14,7 @@
 
 #include "Arduino.h"
 #include "kinematics.h"
+#include <math.h>
 
 // The radius the wheels' tangential speed acts at when the base turns.
 //
