@@ -1,14 +1,16 @@
 # Linorobot2 Cockpit
 
-> **From a bare microcontroller to SLAM, Nav2 and a saved map — in one click, from a browser.**
+> **Prebuilt microcontroller firmware for 2WD differential and 4WD skid-steer/mecanum mobile robots, paired with 1-click ROS 2 navigation (SLAM, mapping, Nav2) from a browser.**
 
 [![ROS 2](https://img.shields.io/badge/ROS%202-Jazzy%20%7C%20Lyrical%20%7C%20Rolling-blue.svg)](https://docs.ros.org/)
 [![License](https://img.shields.io/badge/License-Apache%202.0-lightgrey.svg)](LICENSE)
 
-Linorobot2 Cockpit is a web supervisor, prebuilt native Micro-XRCE-DDS firmware (`lino_xrce`) and a ROS 2 navigation stack for
-[linorobot2](https://github.com/linorobot/linorobot2)-style mobile robots. It runs in Docker on the
-**robot computer**, the Linux machine the microcontroller is plugged into, and is driven from any
-browser on the network.
+Linorobot2 Cockpit turns a wheeled mobile robot into an autonomous **ROS 2** robot in two parts:
+
+1. **Microcontroller firmware (`lino_xrce`)** — prebuilt native Micro-XRCE-DDS firmware for **ESP32, ESP32-S3, Raspberry Pi Pico / Pico 2 (RP2040/RP2350), and Arduino UNO Q** to control **2WD (differential drive)** and **4WD (skid-steer or mecanum)** mobile robots (motors, wheel encoders, IMU, and odometry).
+2. **Robot computer ROS 2 stack (Docker + Web UI)** — plug the microcontroller into a Linux **robot computer** (Raspberry Pi, mini-PC, Jetson, or laptop) to run **ROS 2 navigation (SLAM, mapping, and Nav2)**, managed from any browser on your network.
+
+Built on the open-source [linorobot2](https://github.com/linorobot/linorobot2) ROS 2 mobile-robot architecture.
 
 - **One click** detects and flashes the board, writes the robot's settings, starts the `micro_xrce_agent` (MicroXRCEAgent), and runs
   SLAM and Nav2 through to a saved map.
