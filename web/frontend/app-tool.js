@@ -75,6 +75,8 @@ function toolSetControls() {
   for (const n of [3, 4]) {
     const w = document.querySelector(`#tool-wheel input[name="tool-wheel"][value="${n}"]`);
     if (w) { w.disabled = tool.wheels < n; w.closest("label").hidden = tool.wheels < n; }
+    const p = document.querySelector(`#tool-motor-probe [data-probe-wheel="${n}"]`);
+    if (p) p.hidden = tool.wheels < n;
   }
   const note = $t("tool-wheel-note");
   if (note) note.textContent = tool.simulatedWheels
@@ -322,6 +324,9 @@ function toolInit() {
   $t("btn-tool-stop")?.addEventListener("click", toolStop);
   for (const b of document.querySelectorAll("#tool-panel [data-cmd]")) {
     b.addEventListener("click", () => toolSend(b.dataset.cmd));
+  }
+  for (const b of document.querySelectorAll("#tool-panel .tool-probe-stop")) {
+    b.addEventListener("click", toolStop);
   }
   $t("btn-tool-motors")?.addEventListener("click", () => toolSend(`motors ${$t("tool-motors-pct").value || 25}`));
   $t("btn-tool-acc")?.addEventListener("click", () =>

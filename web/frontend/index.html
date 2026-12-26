@@ -1591,6 +1591,35 @@
                       title="Robot lifted: raise this wheel's power 1 % at a time, forward then reverse, and report where it first turns">Find deadzone (ramp)</button>
             </div>
           </div>
+          <div class="tool-probe-bar mt-2" id="tool-motor-probe">
+            <p class="tool-small" style="margin:4px 0 6px;"><b>Quick PWM Probe (40%):</b> 40% duty cycle outputs pulsed PWM so you can probe motor control signals and H-bridge outputs (100% is steady DC). Runs until Stop.</p>
+            <div class="tool-row" style="gap:8px; flex-wrap:wrap;">
+              <span class="tool-inline" data-probe-wheel="1">
+                <b class="tool-small">M1</b>
+                <button type="button" class="btn btn-secondary btn-sm tool-drive" id="btn-tool-m1-fwd" data-cmd="motor 1 40 0">40% FWD</button>
+                <button type="button" class="btn btn-secondary btn-sm tool-drive" id="btn-tool-m1-rev" data-cmd="motor 1 -40 0">40% REV</button>
+                <button type="button" class="btn btn-danger btn-sm tool-probe-stop" id="btn-tool-m1-stop">Stop</button>
+              </span>
+              <span class="tool-inline" data-probe-wheel="2">
+                <b class="tool-small">M2</b>
+                <button type="button" class="btn btn-secondary btn-sm tool-drive" id="btn-tool-m2-fwd" data-cmd="motor 2 40 0">40% FWD</button>
+                <button type="button" class="btn btn-secondary btn-sm tool-drive" id="btn-tool-m2-rev" data-cmd="motor 2 -40 0">40% REV</button>
+                <button type="button" class="btn btn-danger btn-sm tool-probe-stop" id="btn-tool-m2-stop">Stop</button>
+              </span>
+              <span class="tool-inline" data-probe-wheel="3">
+                <b class="tool-small">M3</b>
+                <button type="button" class="btn btn-secondary btn-sm tool-drive" id="btn-tool-m3-fwd" data-cmd="motor 3 40 0">40% FWD</button>
+                <button type="button" class="btn btn-secondary btn-sm tool-drive" id="btn-tool-m3-rev" data-cmd="motor 3 -40 0">40% REV</button>
+                <button type="button" class="btn btn-danger btn-sm tool-probe-stop" id="btn-tool-m3-stop">Stop</button>
+              </span>
+              <span class="tool-inline" data-probe-wheel="4">
+                <b class="tool-small">M4</b>
+                <button type="button" class="btn btn-secondary btn-sm tool-drive" id="btn-tool-m4-fwd" data-cmd="motor 4 40 0">40% FWD</button>
+                <button type="button" class="btn btn-secondary btn-sm tool-drive" id="btn-tool-m4-rev" data-cmd="motor 4 -40 0">40% REV</button>
+                <button type="button" class="btn btn-danger btn-sm tool-probe-stop" id="btn-tool-m4-stop">Stop</button>
+              </span>
+            </div>
+          </div>
           <p class="tool-small" id="tool-wheel-note"></p>
         </fieldset>
 
