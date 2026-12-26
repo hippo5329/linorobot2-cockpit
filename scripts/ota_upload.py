@@ -151,11 +151,15 @@ def upload(host: str, data: bytes, kind: str = "app", port: int = 3232,
                 # The board answers each Updater write with its byte count, and one
                 # write can take several of our chunks -- so the counts are drained
                 # as they come rather than awaited one per chunk, and only a board
-                # silent for the whole timeout is an error.
-                while select.select([conn], [], [], 0)[0]:
-                    if not conn.recv(64):
-                        raise OtaError(f"the board closed the connection at {sent}/{size} bytes")
-                    last_ack = time.time()
+                # silent for the whole timeout is an error. On the final chunk
+                # (sent == size), leave any trailing OK/EOF for the tail loop below
+                # so a fast board closing right after "OK" is not mistaken for a
+                # premature disconnect.
+                if sent < size:
+                    while select.select([conn], [], [], 0)[0]:
+                        if not conn.recv(64):
+                            raise OtaError(f"the board closed the connection at {sent}/{size} bytes")
+                        last_ack = time.time()
                 if time.time() - last_ack > timeout:
                     raise OtaError(f"the board stopped acknowledging at {sent}/{size} bytes")
                 if progress:
