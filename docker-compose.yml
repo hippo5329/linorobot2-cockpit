@@ -72,9 +72,12 @@ services:
       - cockpit-maps:/ws/maps
       - cockpit-logs:/ws/logs
       - /dev/shm:/dev/shm
-      # udev metadata: the detector reads /sys to tell an RP2040 from an ESP32
-      # by USB vendor ID before it picks which tool to probe with.
+      # udev metadata + sysfs: the detector reads /sys/class/tty/*/device to tell
+      # an RP2040 from an ESP32 by USB vendor ID before picking which tool to
+      # probe with. Rootful Docker exposes /sys automatically, but rootless
+      # Docker/Podman hides /sys/class/tty/*/device unless /sys is bind-mounted.
       - /run/udev:/run/udev:ro
+      - /sys:/sys:ro
       # The host's live device tree, not a snapshot of it. A `devices:` list is
       # copied into the container once, at create time, which fails two ways:
       #
