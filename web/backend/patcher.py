@@ -239,12 +239,19 @@ def ekf_kwargs(src, base=None):
 
 def _fmt(value):
     """Render a numeric parameter value the way the YAML files already write them."""
-    return str(float(value))
+    import math
+    v = float(value)
+    if not math.isfinite(v):
+        raise ValueError(f"non-finite numeric value: {value!r}")
+    return str(v)
 
 
 def _neg(value):
     """Negated value for min/decel arrays, without an ugly ``-0.0``."""
+    import math
     v = float(value)
+    if not math.isfinite(v):
+        raise ValueError(f"non-finite numeric value: {value!r}")
     return 0.0 if v == 0 else -v
 
 

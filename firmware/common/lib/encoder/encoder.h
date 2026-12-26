@@ -57,21 +57,21 @@ public:
 		encoder_.attachHalfQuad(pin1, pin2);
 	}
 	float getRPM() {
-	        if (counts_per_rev_ < 0) return 0.0;
+	        if (counts_per_rev_ <= 0) return 0.0f;
 		int64_t encoder_ticks = encoder_.getCount();
 		//this function calculates the motor's RPM based on encoder ticks and delta time
 		unsigned long current_time = micros();
 		unsigned long dt = current_time - prev_update_time_;
 
-		//convert the time from milliseconds to minutes
-		double dtm = (double)dt / 60000000;
+		//convert the time from microseconds to minutes
+		double dtm = (double)dt / 60000000.0;
 		int64_t delta_ticks = encoder_ticks - prev_encoder_ticks_;
 
 		//calculate wheel's speed (RPM)
 		prev_update_time_ = current_time;
 		prev_encoder_ticks_ = encoder_ticks;
 
-		return (((double) delta_ticks / counts_per_rev_) / dtm);
+		return dtm > 0.0 ? (float)(((double) delta_ticks / counts_per_rev_) / dtm) : 0.0f;
 	}
 	inline int32_t read() {
 	        if (counts_per_rev_ < 0) return 0;
@@ -104,21 +104,21 @@ public:
         counts_per_rev_ = counts_per_rev;
      }
     float getRPM() {
-        if (counts_per_rev_ < 0) return 0.0;
+        if (counts_per_rev_ <= 0) return 0.0f;
         int32_t encoder_ticks = read();
         //this function calculates the motor's RPM based on encoder ticks and delta time
         unsigned long current_time = micros();
         unsigned long dt = current_time - prev_update_time_;
 
-        //convert the time from milliseconds to minutes
-        double dtm = (double)dt / 60000000;
+        //convert the time from microseconds to minutes
+        double dtm = (double)dt / 60000000.0;
         int64_t delta_ticks = encoder_ticks - prev_encoder_ticks_;
 
         //calculate wheel's speed (RPM)
         prev_update_time_ = current_time;
         prev_encoder_ticks_ = encoder_ticks;
 
-        return (((double) delta_ticks / counts_per_rev_) / dtm);
+        return dtm > 0.0 ? (float)(((double) delta_ticks / counts_per_rev_) / dtm) : 0.0f;
     }
     inline int32_t read() {
         if (counts_per_rev_ < 0) return 0;
@@ -320,20 +320,21 @@ public:
 	}
 #endif
 	float getRPM(){
+		if (counts_per_rev_ <= 0) return 0.0f;
 		long encoder_ticks = read();
 		//this function calculates the motor's RPM based on encoder ticks and delta time
 		unsigned long current_time = micros();
 		unsigned long dt = current_time - prev_update_time_;
 
-		//convert the time from milliseconds to minutes
-		double dtm = (double)dt / 60000000;
+		//convert the time from microseconds to minutes
+		double dtm = (double)dt / 60000000.0;
 		double delta_ticks = encoder_ticks - prev_encoder_ticks_;
 
 		//calculate wheel's speed (RPM)
 		prev_update_time_ = current_time;
 		prev_encoder_ticks_ = encoder_ticks;
 
-		return ((delta_ticks / counts_per_rev_) / dtm);
+		return dtm > 0.0 ? (float)((delta_ticks / counts_per_rev_) / dtm) : 0.0f;
 	}
 
 private:

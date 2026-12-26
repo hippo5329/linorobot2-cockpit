@@ -226,6 +226,8 @@ def encode(env: dict) -> bytes:
             continue                       # U-Boot drops empty variables
         if "=" in key or "\0" in key:
             sys.exit(f"mcu_env: illegal key {key!r}")
+        if "\0" in str(value):
+            sys.exit(f"mcu_env: illegal NUL byte in value for {key!r}")
         body += f"{key}={value}".encode("utf-8") + b"\0"
     body += b"\0"                          # the empty entry that ends the list
     if len(body) > DATA_LEN:

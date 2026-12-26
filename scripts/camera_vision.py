@@ -425,7 +425,7 @@ class Depth:
         R = np.array([[cp, 0, sp], [0, 1, 0], [-sp, 0, cp]]) @ np.array([[1, 0, 0], [0, cr, -sr], [0, sr, cr]])
         r = self.camera_rays(K, D, w, h) @ R.T
         below = r[..., 2] < -0.02
-        inv_floor = np.where(below, -r[..., 2] / height, 0.0)  # 1 / floor depth (along the optical axis)
+        inv_floor = np.where(below, -r[..., 2] / height, 0.0) if height > 0 else np.zeros_like(r[..., 2])  # 1 / floor depth (along the optical axis)
         band = np.zeros((h, w), bool)
         band[int(h * 0.85):, int(w * 0.2):int(w * 0.8)] = True
         sel = band & below

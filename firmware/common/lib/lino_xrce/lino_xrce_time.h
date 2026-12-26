@@ -41,11 +41,13 @@ static inline int64_t lino_xrce_compute_time_offset(int64_t current_timestamp,
                                                     int64_t received_timestamp,
                                                     int64_t originate_timestamp)
 {
-    /* ((originate + current) - (transmit + received)) / 2, with the
-     * callback argument mapping documented above: transmit is the
-     * agent's receive time, received is the agent's transmit time. */
-    return ((originate_timestamp + current_timestamp) -
-            (transmit_timestamp + received_timestamp)) / 2;
+    /* ((originate - transmit) + (current - received)) / 2 avoids summing
+     * two ~1.8e18 ns epoch timestamps, with the callback argument mapping
+     * documented above: transmit is the agent's receive time, received is
+     * the agent's transmit time. */
+    int64_t d1 = originate_timestamp - transmit_timestamp;
+    int64_t d2 = current_timestamp - received_timestamp;
+    return (d1 / 2) + (d2 / 2) + ((d1 % 2) + (d2 % 2)) / 2;
 }
 
 #ifdef __cplusplus

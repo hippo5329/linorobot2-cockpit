@@ -185,9 +185,15 @@ async def api_save_hardware_config(request: Request):
     if "driver_type" in data:
         ctrl["driver_type"] = data["driver_type"]
     if "baudrate" in data:
-        ctrl["baudrate"] = int(data["baudrate"])
+        baud = int(data["baudrate"])
+        if not (1200 <= baud <= 6000000):
+            raise HTTPException(status_code=400, detail=f"baudrate out of range: {baud}")
+        ctrl["baudrate"] = baud
     if "serial_port" in data:
-        ctrl["serial_port"] = str(data["serial_port"])
+        sp = str(data["serial_port"]).strip()
+        if sp and (not re.match(r"^/dev/[A-Za-z0-9_./-]+$", sp) or ".." in sp):
+            raise HTTPException(status_code=400, detail=f"Invalid serial_port: {sp!r}")
+        ctrl["serial_port"] = sp
     # Which port is the console on an ESP32-S3 (env key `console`): the native
     # USB or UART0 through a bridge. Only the two spellings the firmware knows.
     if "console" in data:
@@ -743,9 +749,12 @@ async def import_config(request: Request):
     data = await json_body(request)
     raw_text = data.get("text", "")
     file_path = data.get("path", "")
-    if file_path and not raw_text and os.path.isfile(file_path):
-        with open(file_path, "r") as f:
-            raw_text = f.read()
+    if file_path and not raw_text:
+        if not access.path_allowed(file_path, REPO_ROOT, CONFIG_DIR):
+            raise HTTPException(status_code=403, detail=f"Path not allowed: {file_path!r}")
+        if os.path.isfile(file_path):
+            with open(file_path, "r") as f:
+                raw_text = f.read()
 
     if not raw_text:
         raise HTTPException(status_code=400, detail="No config text or valid path provided")

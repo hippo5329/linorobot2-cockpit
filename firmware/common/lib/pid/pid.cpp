@@ -35,6 +35,9 @@ PID::PID(float min_val, float max_val, float kp, float ki, float kd, float deadz
 // (moveBase 696 -> 645 us on bench hardware, pico ctrl 5 ms diag build).
 float PID::compute(float setpoint, float measured_value)
 {
+    if (!isfinite(setpoint) || !isfinite(measured_value))
+        return 0.0f;
+
     float error;
     float pid;
 

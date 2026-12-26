@@ -413,8 +413,11 @@ async def json_error_handler(request: Request, exc: Exception):
 
 async def json_body(request: Request) -> Dict[str, Any]:
     """The request body as a dict; {} for malformed JSON or a non-object."""
+    raw = await request.body()
+    if len(raw) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Request body too large (max 4 MB)")
     try:
-        data = await request.json()
+        data = json.loads(raw) if raw else {}
     except Exception:
         return {}
     return data if isinstance(data, dict) else {}

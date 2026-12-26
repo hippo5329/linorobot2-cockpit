@@ -119,7 +119,7 @@ def _num(value, name: str, lo: float, hi: float, default: float) -> float:
 
 def _device(value, name: str, default: str) -> str:
     s = str(value) if value not in _EMPTY else default
-    if not _DEVICE_RE.match(s):
+    if not _DEVICE_RE.match(s) or ".." in s:
         raise ValueError(f"{name}: {value!r} is not a /dev device node")
     return s
 
@@ -340,6 +340,8 @@ def _map_save(a: Dict) -> str:
     distro = _ident(a.get("distro"), "distro", "lyrical")
     maps_dir = _path(_maps_dir(), "maps_dir")
     name = _ident(a.get("name"), "name")
+    if "/" in name or ".." in name:
+        raise ValueError(f"name: {name!r} must be a single filename without '/' or '..'")
     return (f"{ros_setup_shell(distro)}; mkdir -p {shlex.quote(maps_dir)} && "
             f"ros2 run nav2_map_server map_saver_cli -f {shlex.quote(maps_dir + '/' + name)}")
 
@@ -478,7 +480,7 @@ def _laser_driver(a: Dict) -> str:
         qb = shlex.quote(bridge)
         bridge_cmd = (
             "command -v socat >/dev/null 2>&1 || sudo apt-get install -y socat; "
-            f"for pid in $(pgrep -f \"[s]ocat.*{bridge}\"); do sudo kill \"$pid\" 2>/dev/null; done; sleep 0.3; "
+            f"for pid in $(pgrep -f {shlex.quote('[s]ocat.*' + re.escape(bridge))}); do sudo kill \"$pid\" 2>/dev/null; done; sleep 0.3; "
             f"(socat -d -d UDP-LISTEN:{udp_port},reuseaddr PTY,link={qb},raw,echo=0,mode=666 &) && sleep 1.5")
         return f"{prefix}; {bridge_cmd} && {node} --ros-args {params}"
 
@@ -544,7 +546,7 @@ def _rviz_novnc(a: Dict) -> str:
         # and software GL for the same reasons as docker-compose.yml's viewer.
         (f"(export DISPLAY={display} QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1; "
          f"{rviz} &) && sleep 1"),
-        f"(x11vnc -display {display} -forever -shared -nopw -quiet -rfbport 5900 &) && sleep 1",
+        f"(x11vnc -localhost -display {display} -forever -shared -nopw -quiet -rfbport 5900 &) && sleep 1",
         f"websockify --web=/usr/share/novnc {novnc_port} localhost:5900",
     ])
 

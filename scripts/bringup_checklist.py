@@ -369,6 +369,8 @@ def invert_fix(turned_forward: bool, rpm: float) -> dict:
 def cpr_from_tacho(cpr: float, encoder_rpm: float, tacho_rpm: float) -> int:
     """counts_per_rev that makes the encoder's RPM read what the tachometer read.
     RPM_enc = counts/s * 60 / cpr, so cpr_true = cpr * RPM_enc / RPM_tacho."""
+    if cpr <= 0:
+        raise ValueError("counts_per_rev must be positive")
     encoder_rpm, tacho_rpm = abs(encoder_rpm), abs(tacho_rpm)
     if tacho_rpm < 5 or encoder_rpm < 5:
         raise ValueError("measure with the wheel turning (at least 5 RPM on both)")

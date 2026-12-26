@@ -263,14 +263,10 @@ sensor_msgs__msg__BatteryState getBattery()
  * c - c / (1 + k*x/v)^3
  */
 static inline float sigmoidal(float voltage, float minVoltage, float maxVoltage) {
-    // slow
-    // float result = 110 - (110 / (1 + pow(1.468 * (voltage - minVoltage)/(maxVoltage - minVoltage), 6)));
-
-    // steep
-    // float result = 102 - (102 / (1 + pow(1.621 * (voltage - minVoltage)/(maxVoltage - minVoltage), 8.1)));
-
-    // normal
-    float result = 105 - (105 / (1 + pow(1.724 * (voltage - minVoltage)/(maxVoltage - minVoltage), 5.5)));
+    if (maxVoltage <= minVoltage) return 0.0f;
+    float norm = (voltage - minVoltage) / (maxVoltage - minVoltage);
+    if (norm <= 0.0f) return 0.0f;
+    float result = 105 - (105 / (1 + pow(1.724 * norm, 5.5)));
     return result >= 100 ? 100 : result;
 }
 
@@ -281,7 +277,10 @@ static inline float sigmoidal(float voltage, float minVoltage, float maxVoltage)
  * c - c / [1 + (k*x/v)^4.5]^3
  */
 static inline float asigmoidal(float voltage, float minVoltage, float maxVoltage) {
-    float result = 101 - (101 / pow(1 + pow(1.33 * (voltage - minVoltage)/(maxVoltage - minVoltage) ,4.5), 3));
+    if (maxVoltage <= minVoltage) return 0.0f;
+    float norm = (voltage - minVoltage) / (maxVoltage - minVoltage);
+    if (norm <= 0.0f) return 0.0f;
+    float result = 101 - (101 / pow(1 + pow(1.33 * norm, 4.5), 3));
     return result >= 100 ? 100 : result;
 }
 

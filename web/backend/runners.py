@@ -66,6 +66,11 @@ def domain_export() -> str:
     return f"export ROS_DOMAIN_ID={n}"
 
 
+_ALLOWED_DISTROS = {"", "auto", "humble", "jazzy", "kilted", "lyrical", "rolling"}
+_SSH_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,252}$")
+_SSH_USER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9._-]{0,63}$")
+
+
 def ros_setup_shell(distro: str = "auto") -> str:
     """Shell prefix that sources whichever ROS 2 is installed here.
 
@@ -73,6 +78,9 @@ def ros_setup_shell(distro: str = "auto") -> str:
     built from this repo. Every ROS command the supervisor runs goes through
     this, so there is exactly one place that knows where ROS lives.
     """
+    distro = str(distro or "auto").strip()
+    if distro not in _ALLOWED_DISTROS:
+        raise ValueError(f"Unsupported ROS distro: {distro!r}")
     repo_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ros = (f"if [ -n \"{distro}\" ] && [ \"{distro}\" != \"auto\" ] && [ -f /opt/ros/{distro}/setup.bash ]; "
            f"then source /opt/ros/{distro}/setup.bash; "
@@ -366,15 +374,33 @@ def check_agent_port_status(
         "summary": "Port is available",
     }
 
+    udp_port = int(udp_port)
+    if not (1 <= udp_port <= 65535):
+        res["status"] = "error"
+        res["details"] = f"Invalid UDP port: {udp_port}"
+        return res
+
     if host:
+        host_s = str(host).strip()
+        user_s = str(user).strip() if user else ""
+        if not _SSH_HOST_RE.match(host_s):
+            res["status"] = "error"
+            res["details"] = f"Invalid SSH host: {host!r}"
+            return res
+        if user_s and not _SSH_USER_RE.match(user_s):
+            res["status"] = "error"
+            res["details"] = f"Invalid SSH user: {user!r}"
+            return res
         ssh_cmd = [
             "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3",
             "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-            f"{user}@{host}" if user else host
+            "--",
+            f"{user_s}@{host_s}" if user_s else host_s
         ]
         if mode in ["serial", "multiserial"]:
+            qport = shlex.quote(str(port))
             script = (
-                f"echo '---FUSER---'; fuser '{port}' 2>/dev/null || true; "
+                f"echo '---FUSER---'; fuser {qport} 2>/dev/null || true; "
                 f"echo '---CONTAINERS---'; "
                 f"docker ps --no-trunc --format '{{{{.ID}}}}|{{{{.Names}}}}|{{{{.Image}}}}|{{{{.Command}}}}' 2>/dev/null || true; "
                 f"podman ps --no-trunc --format '{{{{.ID}}}}|{{{{.Names}}}}|{{{{.Image}}}}|{{{{.Command}}}}' 2>/dev/null || true; "

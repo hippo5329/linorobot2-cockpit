@@ -76,8 +76,12 @@ Kinematics::Kinematics(base robot_base, int motor_max_rpm, float max_rpm_ratio,
     wheel_circumference_(PI * wheel_diameter),
     total_wheels_(getTotalWheels(robot_base))
 {
-    motor_power_max_voltage = constrain(motor_power_max_voltage, 0, motor_operating_voltage);
-    max_rpm_ =  ((motor_power_max_voltage / motor_operating_voltage) * motor_max_rpm) * max_rpm_ratio;
+    if (motor_operating_voltage > 0.0f) {
+        motor_power_max_voltage = constrain(motor_power_max_voltage, 0, motor_operating_voltage);
+        max_rpm_ = ((motor_power_max_voltage / motor_operating_voltage) * motor_max_rpm) * max_rpm_ratio;
+    } else {
+        max_rpm_ = 0.0f;
+    }
 }
 
 void Kinematics::setMeasuredVoltage(float measured_voltage)
@@ -90,6 +94,11 @@ void Kinematics::setMeasuredVoltage(float measured_voltage)
 
 Kinematics::rpm Kinematics::calculateRPM(float linear_x, float linear_y, float angular_z)
 {
+    if (!isfinite(linear_x) || !isfinite(linear_y) || !isfinite(angular_z) ||
+        wheel_circumference_ <= 0.0f || max_rpm_ <= 0.0f) {
+        Kinematics::rpm zero = {0.0f, 0.0f, 0.0f, 0.0f};
+        return zero;
+    }
 
     float tangential_vel = angular_z * rotation_radius_;
 
@@ -213,7 +222,9 @@ Kinematics::velocities Kinematics::getVelocities(float rpm1, float rpm2, float r
     average_rps_a = ((float)(-rpm1 + rpm2 - rpm3 + rpm4) / total_wheels_) / 60.0;
     // The SAME radius that turned the command into wheel speeds turns them back,
     // so a base cannot report a yaw rate it was never asked to produce.
-    vel.angular_z =  (average_rps_a * wheel_circumference_) / rotation_radius_; //  rad/s
+    vel.angular_z = (rotation_radius_ > 0.0f)
+        ? (average_rps_a * wheel_circumference_) / rotation_radius_
+        : 0.0f; //  rad/s
 
     return vel;
 }

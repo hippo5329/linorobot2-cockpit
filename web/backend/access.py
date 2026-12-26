@@ -74,7 +74,12 @@ PROTECTED_GETS = {
     "/api/list_dir",
     "/api/workflow/one-click/stream",
     "/api/lidar_stream",
+    "/api/ros2/stream",
     "/api/tool/stream",
+    "/api/agent/port_check",
+    "/api/gitinfo/branch",
+    "/api/container/install",
+    "/api/firmware/detect",
 }
 
 

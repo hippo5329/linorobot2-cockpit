@@ -660,7 +660,7 @@ def build_ros2_install_cmd(distro: str = "lyrical") -> str:
 
 
 def build_base_install_cmd(ws: str, distro: str = "lyrical") -> str:
-    return f"cd {ws} && colcon build --symlink-install --packages-select linorobot2_cockpit"
+    return f"cd {shlex.quote(str(ws))} && colcon build --symlink-install --packages-select linorobot2_cockpit"
 
 
 def ros_pkg_installed(pkg: str, distro: str = "auto") -> bool:

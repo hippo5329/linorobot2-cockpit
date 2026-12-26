@@ -143,12 +143,14 @@ async def api_hardware_test(request: Request):
         else:
             image = f"--firmware-dir {firmware_dir} --env {flash_env} --build"
             fetch = ""
+        if not re.match(r"^/dev/[A-Za-z0-9_./-]+$", str(port)) or ".." in str(port):
+            raise HTTPException(status_code=400, detail=f"Invalid serial port: {port!r}")
         cmd = (
             f"{fetch}python3 {flash_script} {image} "
-            f"--port {port} "
+            f"--port {shlex.quote(str(port))} "
             f"--params {shlex.quote(params_path)} "
             "--firmware-name base --app base "
-            f"--baud {baud}"
+            f"--baud {int(baud)}"
         )
     elif action == "monitor" and not os.path.exists(port) and _wifi_robot(params_path):
         # A Wi-Fi robot off the USB cable: its console is syslog. The firmware tees a
@@ -166,15 +168,17 @@ async def api_hardware_test(request: Request):
         # forwards.
         # The port is released by flash_mcu's /proc scan, not lsof: lsof did not return
         # inside the UNO Q's container, and Monitor hung before it read a byte.
+        if not re.match(r"^/dev/[A-Za-z0-9_./-]+$", str(port)) or ".." in str(port):
+            raise HTTPException(status_code=400, detail=f"Invalid serial port: {port!r}")
         release = ("import sys; sys.path.insert(0, %r); import flash_mcu; flash_mcu.release_serial_port(%r)"
                    % (os.path.join(REPO_ROOT, "scripts"), port))
         cmd = (
-            f"echo '=== [1/2] Releasing serial port {port} ===' && "
+            f"echo {shlex.quote(f'=== [1/2] Releasing serial port {port} ===')} && "
             f"python3 -c {shlex.quote(release)} || true; "
             f"sleep 0.5; "
-            f"echo '=== [2/2] Streaming {port} @ {baud} ===' && "
+            f"echo {shlex.quote(f'=== [2/2] Streaming {port} @ {int(baud)} ===')} && "
             f"python3 -u {os.path.join(REPO_ROOT, 'scripts', 'serial_monitor.py')} "
-            f"{shlex.quote(port)} {baud}"
+            f"{shlex.quote(port)} {int(baud)}"
         )
     else:
         raise HTTPException(status_code=400, detail=f"Unknown action: {action}")
@@ -244,7 +248,10 @@ async def api_sensor_install_cmd(request: Request, sensor: str = "", distro: str
         if not isinstance(body, dict):
             body = {}
     key = str(body.get("key") or sensor or "")
-    result = build_sensor_install_cmd(key, distro=str(body.get("distro") or distro), ws=ws,
+    eff_distro = str(body.get("distro") or distro).strip()
+    if eff_distro not in ("auto", "jazzy", "lyrical", "rolling"):
+        raise HTTPException(status_code=400, detail=f"Unsupported ROS distro: {eff_distro!r}")
+    result = build_sensor_install_cmd(key, distro=eff_distro, ws=ws,
                                       skip_udev=bool(body.get("skip_udev")),
                                       udev_only=bool(body.get("udev_only")))
     if result.get("command"):
@@ -256,13 +263,19 @@ async def api_sensor_install_cmd(request: Request, sensor: str = "", distro: str
 def api_workspace_build_cmd(ws: str = REPO_ROOT, distro: str = "lyrical"):
     # colcon needs a sourced ROS, so the handle carries the sourcing the browser
     # used to prepend -- the page runs the handle verbatim, adding nothing.
+    try:
+        setup = ros_setup_shell(distro)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     base_cmd = build_base_install_cmd(ws, distro=distro)
-    full = f"{ros_setup_shell(distro)}; {base_cmd}"
+    full = f"{setup}; {base_cmd}"
     return {"command": base_cmd, "handle": actions.prepare(full), "workspace": ws}
 
 
 @app.get("/api/ros2/install_cmd")
 def api_ros2_install_cmd(distro: str = "lyrical"):
+    if distro not in ("jazzy", "lyrical", "rolling"):
+        raise HTTPException(status_code=400, detail=f"Unsupported ROS distro: {distro!r}")
     ros2_cmd = build_ros2_install_cmd(distro)
     return {
         "distro": distro,

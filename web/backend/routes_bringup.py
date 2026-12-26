@@ -104,6 +104,8 @@ async def api_bringup_calc(request: Request):
         if kind == "cpr_tacho":
             import gen_firmware_header
             cpr = gen_firmware_header.counts_per_rev(params.get("kinematics") or {})
+            if not cpr or cpr <= 0:
+                raise ValueError("counts_per_rev must be positive")
             new = bc.cpr_from_tacho(cpr, float(data["encoder_rpm"]), float(data["tacho_rpm"]))
             return {"from": cpr, "cpr": new, "off_pct": round(abs(new - cpr) / cpr * 100, 1),
                     "changes": bc.changes_for(params, "cpr", cpr=new)}
@@ -111,7 +113,8 @@ async def api_bringup_calc(request: Request):
             import gen_firmware_header
             cpr = gen_firmware_header.counts_per_rev(params.get("kinematics") or {})
             new = bc.cpr_from_turns(int(data["counts"]), float(data["turns"]))
-            return {"from": cpr, "cpr": new, "off_pct": round(abs(new - cpr) / cpr * 100, 1),
+            off_pct = round(abs(new - cpr) / cpr * 100, 1) if (cpr and cpr > 0) else 0.0
+            return {"from": cpr, "cpr": new, "off_pct": off_pct,
                     "counted_down": int(data["counts"]) < 0,
                     "changes": bc.changes_for(params, "cpr", cpr=new)}
         if kind == "max_rpm":
@@ -141,11 +144,15 @@ async def api_bringup_apply(request: Request):
     bad = sorted(k for k in changes if k not in _WRITABLE)
     if bad:
         raise HTTPException(status_code=400, detail=f"not a bring-up calibration: {', '.join(bad)}")
+    import math
     for k, v in changes.items():
         if k.endswith(".invert") and not isinstance(v, bool):
             raise HTTPException(status_code=400, detail=f"{k}: true or false")
-        if not k.endswith(".invert") and not isinstance(v, (int, float)):
-            raise HTTPException(status_code=400, detail=f"{k}: a number")
+        if not k.endswith(".invert"):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) or float(v) < 0:
+                raise HTTPException(status_code=400, detail=f"{k}: a finite non-negative number")
+            if k in ("kinematics.counts_per_rev", "kinematics.max_rpm") and float(v) <= 0:
+                raise HTTPException(status_code=400, detail=f"{k}: must be positive")
     path, params, robot = _robot()
     done = bc.apply(path, changes)
     closed = False

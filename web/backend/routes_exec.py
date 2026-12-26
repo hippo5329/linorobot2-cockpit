@@ -5,8 +5,10 @@ as an import side effect (main.py imports this module). Shared state and
 helpers come from core.py. See core.py for the split's contract.
 """
 import json
+import math
 import queue
 import re
+import shlex
 import threading
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -91,9 +93,14 @@ async def api_agent_exec(request: Request):
     data = await json_body(request)
     params = load_params()
     ctrl = get_controller(params)
-    port = ctrl.get("serial_port", "/dev/ttyUSB0")
-    baud = ctrl.get("baudrate", 1500000)
-    default = f"MicroXRCEAgent serial --dev {port} -b {baud}"
+    port = str(ctrl.get("serial_port", "/dev/ttyUSB0")).strip()
+    if not re.match(r"^/dev/[A-Za-z0-9_./-]+$", port) or ".." in port:
+        raise HTTPException(status_code=400, detail=f"Invalid serial_port: {port!r}")
+    try:
+        baud = int(ctrl.get("baudrate", 1500000))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid baudrate")
+    default = f"MicroXRCEAgent serial --dev {shlex.quote(port)} -b {baud}"
     command = resolve_command(data, default=default)
 
     if agent_runner.is_busy():
@@ -311,9 +318,14 @@ async def api_gamepad_start(request: Request):
 @app.post("/api/gamepad/cmd")
 async def api_gamepad_cmd(request: Request):
     data = await json_body(request)
-    lx = float(data.get("linear_x", 0.0))
-    ly = float(data.get("linear_y", 0.0))
-    az = float(data.get("angular_z", 0.0))
+    try:
+        lx = float(data.get("linear_x", 0.0))
+        ly = float(data.get("linear_y", 0.0))
+        az = float(data.get("angular_z", 0.0))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="velocity fields must be numbers")
+    if not (math.isfinite(lx) and math.isfinite(ly) and math.isfinite(az)):
+        raise HTTPException(status_code=400, detail="velocity fields must be finite")
     if not gamepad_runner.is_running():
         await run_in_threadpool(gamepad_runner.start)
     sent = gamepad_runner.send(lx, ly, az)

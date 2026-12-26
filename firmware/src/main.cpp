@@ -2031,6 +2031,12 @@ void twistStampedCallback(const void * msgin)
     controlLock();
 #endif
     twist_msg = twist_stamped_msg.twist;
+    if (!isfinite(twist_msg.linear.x))  twist_msg.linear.x  = 0.0;
+    if (!isfinite(twist_msg.linear.y))  twist_msg.linear.y  = 0.0;
+    if (!isfinite(twist_msg.linear.z))  twist_msg.linear.z  = 0.0;
+    if (!isfinite(twist_msg.angular.x)) twist_msg.angular.x = 0.0;
+    if (!isfinite(twist_msg.angular.y)) twist_msg.angular.y = 0.0;
+    if (!isfinite(twist_msg.angular.z)) twist_msg.angular.z = 0.0;
 #ifdef HAS_DUAL_CORE
     controlUnlock();
 #endif
@@ -2529,7 +2535,11 @@ void moveBase()
     const bool operator_cmd = (millis() - prev_cmd_time) < 200
         && (fabs(twist_msg.linear.x) > 1e-3 || fabs(twist_msg.linear.y) > 1e-3 || fabs(twist_msg.angular.z) > 1e-3);
     const unsigned ident_motors = (kinematics->base_platform_ == Kinematics::DIFFERENTIAL_DRIVE) ? 2 : 4;
-    static const int ident_pwm_max = (1 << envU16("pwm_bits", PWM_BITS)) - 1;   // once: the env is loaded by now
+    static const uint16_t ident_pwm_bits = []() {
+        uint16_t b = envU16("pwm_bits", PWM_BITS);
+        return (b < 1 || b > 16) ? (uint16_t)PWM_BITS : b;
+    }();
+    static const int ident_pwm_max = (1 << ident_pwm_bits) - 1;   // once: the env is loaded by now
     if (baseIdentTick(ident_cur, ident_pwm, motor_pids, kinematics, ident_motors, ident_pwm_max,
                       operator_cmd, sim_wheels)) {
         pwm1 = ident_pwm[0]; pwm2 = ident_pwm[1]; pwm3 = ident_pwm[2]; pwm4 = ident_pwm[3];
@@ -3066,6 +3076,11 @@ static bool zephyrSyncOnce(int timeout_ms, int64_t *rtt_us, int64_t *offset_us)
     if (rmw_uros_sync_session(timeout_ms) != RMW_RET_OK || !rmw_uros_epoch_synchronized())
         return false;
     const int64_t epoch_us = rmw_uros_epoch_nanos() / 1000;
+    const int64_t epoch_s = epoch_us / 1000000;
+    if (epoch_s < 1700000000LL || epoch_s > INT32_MAX) {
+        printk("[time] implausible epoch %lld s refused\n", (long long)epoch_s);
+        return false;
+    }
     const uint64_t t1 = _lino_zephyr_now_us();
     *rtt_us = (int64_t)(t1 - t0);
     *offset_us = epoch_us - (int64_t)t1;
@@ -3116,7 +3131,8 @@ static void resyncTime()
 struct timespec getTime()
 {
     struct timespec tp = {0};
-    const int64_t us = (int64_t)_lino_zephyr_now_us() + zephyr_epoch_offset_us;
+    int64_t us = (int64_t)_lino_zephyr_now_us() + zephyr_epoch_offset_us;
+    if (us < 0) us = 0;
     tp.tv_sec = (time_t)(us / 1000000);
     tp.tv_nsec = (long)((us % 1000000) * 1000);
     return tp;
@@ -3181,7 +3197,8 @@ static void resyncTime()
 struct timespec getTime()
 {
     struct timespec tp = {0};
-    const int64_t us = monotonicUs() + epoch_offset_us;
+    int64_t us = monotonicUs() + epoch_offset_us;
+    if (us < 0) us = 0;
     tp.tv_sec = (time_t)(us / 1000000);
     tp.tv_nsec = (long)((us % 1000000) * 1000);
     return tp;

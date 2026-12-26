@@ -157,6 +157,8 @@ def drivetrain(params):
     # to know how many counts a full step is: 10-bit and 12-bit boards would
     # otherwise be handed gains differing by a factor of four.
     pwm_bits = int(kine.get("pwm_bits", 10) or 10)
+    if not (1 <= pwm_bits <= 24):
+        pwm_bits = 10
     d["pwm_max"] = float((1 << pwm_bits) - 1)
     d.update(base=base, radius=radius, circ=math.pi * wheel_d,
              volt_ratio=volt_ratio, motor_rpm=motor_rpm,
@@ -181,8 +183,10 @@ def performance(d):
     # acceleration sees a stiff pack and the sag develops underneath it. That
     # gives two different accelerations and the difference is the lunge a real
     # robot has: bridge losses bite immediately, the pack gives way after.
-    drv_now = (1.0 - d["drv_drop"]) / (1.0 + d["drv_r"])          # stall current, no sag yet
-    drv_held = (1.0 - d["drv_drop"]) / (1.0 + d["sag"] + d["drv_r"])   # sag fully developed
+    drv_r = max(float(d["drv_r"]), 0.0)
+    sag = max(float(d["sag"]), 0.0)
+    drv_now = (1.0 - d["drv_drop"]) / (1.0 + drv_r)          # stall current, no sag yet
+    drv_held = (1.0 - d["drv_drop"]) / (1.0 + sag + drv_r)   # sag fully developed
 
     # From rest the speed error is the whole no-load speed, so the current
     # demand is at stall -- which is exactly where a driver's limiter bites.
