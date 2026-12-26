@@ -41,8 +41,8 @@ extern "C" int64_t uxr_millis(void)
 #elif defined(ESP32)
     return (int64_t)(esp_timer_get_time() / 1000);
 #elif defined(LINO_ZEPHYR)
-    /* Zephyr shim: millis() is _lino_zephyr_now_us() / 1000 (k_uptime). */
-    return (int64_t)millis();
+    /* 64-bit monotonic uptime so neither millis nor micros wraps at 32 bits. */
+    return (int64_t)(_lino_zephyr_now_us() / 1000ULL);
 #else
     return (int64_t)millis();
 #endif
@@ -54,7 +54,7 @@ extern "C" int64_t uxr_nanos(void)
 #elif defined(ESP32)
     return (int64_t)esp_timer_get_time() * 1000;
 #elif defined(LINO_ZEPHYR)
-    return (int64_t)micros() * 1000;
+    return (int64_t)_lino_zephyr_now_us() * 1000LL;
 #else
     return (int64_t)micros() * 1000;
 #endif

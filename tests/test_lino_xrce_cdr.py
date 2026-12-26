@@ -283,6 +283,11 @@ def test_on_time_clock_offset_not_rtt(tmp_path):
     # First sample sets the estimate; only accepted samples advance
     # the count, so a rejected outlier cannot bias the average.
     assert on_time.count("s->time_samples++;") == 2
+    # Regression (2026-12-26 mc200-unoq): multiplying time_offset (~-1.8e18 ns)
+    # by time_samples overflows INT64_MIN at the 6th sample (-1.08e19 < -9.22e18),
+    # shifting stamps by -3.074e9 s and crashing ekf_node. Must use incremental mean.
+    assert "session->time_offset * " not in on_time
+    assert "session->time_offset += (offset - session->time_offset)" in on_time
     harness = tmp_path / "time_offset_harness.c"
     harness.write_text(
         '#include <stdio.h>\n#include <stdint.h>\n#include "lino_xrce_time.h"\n'
@@ -292,14 +297,20 @@ def test_on_time_clock_offset_not_rtt(tmp_path):
         "  int64_t t2 = t1 + 1000000LL;\n"
         "  int64_t t3 = 652002000000LL;\n"
         "  int64_t offset = lino_xrce_compute_time_offset(t3, t1, t2, t0);\n"
-        "  printf(\"%lld %lld\\n\", (long long)offset, (long long)(t3 - offset));\n"
+        "  int64_t est = offset;\n"
+        "  for (int i = 1; i < 50; i++) {\n"
+        "    int64_t sample = offset + (i % 5) * 100000LL;\n"
+        "    est += (sample - est) / (int64_t)(i + 1);\n"
+        "  }\n"
+        "  printf(\"%lld %lld %lld\\n\", (long long)offset, (long long)(t3 - offset), (long long)(t3 - est));\n"
         "  return 0;\n}\n")
     exe = tmp_path / "time_offset_harness"
     subprocess.run(["gcc", "-std=c99", "-Wall", "-Wextra", "-I",
                     str(ROOT / "firmware/common/lib/lino_xrce"),
                     str(harness), "-o", str(exe)], check=True, capture_output=True, text=True)
-    offset_s, epoch_s = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.split()
+    offset_s, epoch_s, epoch50_s = subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout.split()
     assert abs(int(epoch_s) - 1798094346000000000) <= 10_000_000, epoch_s
+    assert abs(int(epoch50_s) - 1798094346000000000) <= 10_000_000, epoch50_s
     # The old RTT formula would have left the epoch at ~652 s.
     assert abs(((652002000000 - 652000000000) - (1798094346000000000 - 1798094346001000000)) // 2) < 10_000_000
 

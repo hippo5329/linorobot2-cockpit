@@ -54,7 +54,9 @@ static void on_time(uxrSession *session, int64_t current_timestamp,
         s->time_samples++;
     } else if (offset > session->time_offset - LINO_XRCE_TIME_OFFSET_GUARD_NS &&
                offset < session->time_offset + LINO_XRCE_TIME_OFFSET_GUARD_NS) {
-        session->time_offset = (session->time_offset * (int64_t)s->time_samples + offset)
+        /* Incremental mean avoids signed 64-bit overflow: time_offset is ~-1.8e18 ns,
+         * so time_offset * time_samples overflows INT64_MIN at the 6th sample (5 * -1.8e18). */
+        session->time_offset += (offset - session->time_offset)
                                 / (int64_t)(s->time_samples + 1);
         s->time_samples++;
     }
