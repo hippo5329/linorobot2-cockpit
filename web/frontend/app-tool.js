@@ -59,6 +59,9 @@ function toolSetControls() {
   for (const b of document.querySelectorAll("#tool-panel .tool-drive")) {
     b.disabled = !open || tool.simulatedWheels;
   }
+  for (const b of document.querySelectorAll("#tool-panel .tool-probe-stop")) {
+    b.disabled = !open;
+  }
   const inp = $t("tool-input"), send = $t("btn-tool-send");
   if (inp) inp.disabled = !open;
   if (send) send.disabled = !open;
@@ -260,7 +263,7 @@ async function toolSend(line) {
   tool.lastAnswer = a;
   if (a.ok === false) {
     toolStatus(`fail: ${j.sent} -- ${a.msg}`);
-    if (tool.running === word) { tool.running = null; toolSetControls(); }
+    if (tool.running === word && !/busy/i.test(a.msg || "")) { tool.running = null; toolSetControls(); }
     return false;
   }
   if (a.ok == null) {
@@ -323,7 +326,16 @@ function toolInit() {
   $t("btn-tool-close")?.addEventListener("click", toolClose);
   $t("btn-tool-stop")?.addEventListener("click", toolStop);
   for (const b of document.querySelectorAll("#tool-panel [data-cmd]")) {
-    b.addEventListener("click", () => toolSend(b.dataset.cmd));
+    b.addEventListener("click", async () => {
+      if (tool.running && b.closest("#tool-motor-probe")) {
+        if (!(await toolStop())) return;
+        const deadline = Date.now() + 1500;
+        while (tool.running && Date.now() < deadline) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      }
+      toolSend(b.dataset.cmd);
+    });
   }
   for (const b of document.querySelectorAll("#tool-panel .tool-probe-stop")) {
     b.addEventListener("click", toolStop);

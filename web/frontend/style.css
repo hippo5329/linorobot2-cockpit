@@ -1672,6 +1672,7 @@ body:has(.console-wrap.console-hidden) { --console-reserve: 0px; }
 .tool-group[disabled] { opacity: 0.6; }
 .tool-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .tool-inline { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.tool-inline[hidden] { display: none; }
 .tool-small { font-size: 0.8rem; color: var(--text-muted, #94a3b8); margin: 4px 0 0 0; }
 .tool-num { width: 5.5rem; }
 .tool-wheel-grid { display: grid; grid-template-columns: minmax(170px, 220px) 1fr; gap: 16px; align-items: start; }
