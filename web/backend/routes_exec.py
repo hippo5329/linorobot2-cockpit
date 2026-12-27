@@ -94,7 +94,7 @@ async def api_agent_exec(request: Request):
     params = load_params()
     ctrl = get_controller(params)
     port = str(ctrl.get("serial_port", "/dev/ttyUSB0")).strip()
-    if not re.match(r"^/dev/[A-Za-z0-9_./-]+$", port) or ".." in port:
+    if not re.match(r"^/dev/[A-Za-z0-9_.:/-]+$", port) or ".." in port:
         raise HTTPException(status_code=400, detail=f"Invalid serial_port: {port!r}")
     try:
         baud = int(ctrl.get("baudrate", 1500000))

@@ -73,7 +73,7 @@ def _prune_prepared() -> None:
 # Argument validation. Each returns a safe string/int, or raises ValueError.
 # --------------------------------------------------------------------------
 _IDENT_RE = re.compile(r"^[A-Za-z0-9_.:+/@-]+$")   # ros pkg/exec, distro, image tags
-_DEVICE_RE = re.compile(r"^/dev/[A-Za-z0-9_./-]+$")
+_DEVICE_RE = re.compile(r"^/dev/[A-Za-z0-9_.:/-]+$")
 _PKG_RE = re.compile(r"^[a-z0-9][a-z0-9.+-]*$")     # apt / ros package names
 
 # A browser field that was never set serialises as these literal strings; treat

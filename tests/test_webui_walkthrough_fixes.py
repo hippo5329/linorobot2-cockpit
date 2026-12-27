@@ -100,3 +100,15 @@ def test_post_robot_config_rejects_bad_yaml_and_zero_numerics(tmp_path, monkeypa
         _FakeReq({"yaml": orig.replace("wheel_diameter: 0.1", "wheel_diameter: 0.105")})))
     assert res["status"] == "saved"
     assert "wheel_diameter: 0.105" in cfg.read_text(encoding="utf-8")
+
+
+def test_serial_port_regex_allows_by_path_colons():
+    """Linux /dev/serial/by-path/... names contain colons (USB bus:port)."""
+    import re
+    for rel in ("routes_config.py", "routes_hardware.py", "routes_exec.py", "actions.py"):
+        src = open(os.path.join(WEB_BACKEND, rel), encoding="utf-8").read()
+        assert "^/dev/[A-Za-z0-9_./-]+$" not in src, f"{rel} still rejects ':' in by-path serial ports"
+    pat = re.compile(r"^/dev/[A-Za-z0-9_.:/-]+$")
+    assert pat.match("/dev/serial/by-path/platform-xhci-hcd.1-usb-0:2:1.0-port0")
+    assert pat.match("/dev/serial/by-id/usb-Raspberry_Pi_Pico_2_A2898C2992D4D2FE-if00")
+    assert not pat.match("/dev/ttyUSB0;rm -rf /")

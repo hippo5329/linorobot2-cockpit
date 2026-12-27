@@ -143,7 +143,7 @@ async def api_hardware_test(request: Request):
         else:
             image = f"--firmware-dir {firmware_dir} --env {flash_env} --build"
             fetch = ""
-        if not re.match(r"^/dev/[A-Za-z0-9_./-]+$", str(port)) or ".." in str(port):
+        if not re.match(r"^/dev/[A-Za-z0-9_.:/-]+$", str(port)) or ".." in str(port):
             raise HTTPException(status_code=400, detail=f"Invalid serial port: {port!r}")
         cmd = (
             f"{fetch}python3 {flash_script} {image} "
@@ -168,7 +168,7 @@ async def api_hardware_test(request: Request):
         # forwards.
         # The port is released by flash_mcu's /proc scan, not lsof: lsof did not return
         # inside the UNO Q's container, and Monitor hung before it read a byte.
-        if not re.match(r"^/dev/[A-Za-z0-9_./-]+$", str(port)) or ".." in str(port):
+        if not re.match(r"^/dev/[A-Za-z0-9_.:/-]+$", str(port)) or ".." in str(port):
             raise HTTPException(status_code=400, detail=f"Invalid serial port: {port!r}")
         release = ("import sys; sys.path.insert(0, %r); import flash_mcu; flash_mcu.release_serial_port(%r)"
                    % (os.path.join(REPO_ROOT, "scripts"), port))

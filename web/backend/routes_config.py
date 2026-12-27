@@ -192,7 +192,7 @@ async def api_save_hardware_config(request: Request):
         ctrl["baudrate"] = baud
     if "serial_port" in data:
         sp = str(data["serial_port"]).strip()
-        if sp and (not re.match(r"^/dev/[A-Za-z0-9_./-]+$", sp) or ".." in sp):
+        if sp and (not re.match(r"^/dev/[A-Za-z0-9_.:/-]+$", sp) or ".." in sp):
             raise HTTPException(status_code=400, detail=f"Invalid serial_port: {sp!r}")
         ctrl["serial_port"] = sp
     # Which port is the console on an ESP32-S3 (env key `console`): the native
