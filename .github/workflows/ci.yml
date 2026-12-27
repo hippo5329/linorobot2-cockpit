@@ -230,7 +230,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=robot-ci-${{ matrix.distro }}
       - name: Sim MCU (firmware) + SLAM + Nav2 smoke test
         run: |
-          docker run --rm --network none \
+          timeout -k 30 600 docker run --rm --network none --shm-size=512m \
             -e ROS_DISTRO=${{ matrix.distro }} \
             -e ROS_DOMAIN_ID=99 \
             -e ROS_LOCALHOST_ONLY=1 \
@@ -262,7 +262,7 @@ jobs:
               wait_topic() {
                 local topic="$1" deadline=$(( $(date +%s) + 45 ))
                 while [ "$(date +%s)" -lt "$deadline" ]; do
-                  if timeout 10 ros2 topic echo --once "$topic" >/dev/null 2>&1; then
+                  if timeout -k 5 10 ros2 topic echo --once "$topic" >/dev/null 2>&1; then
                     echo "OK: $topic published on ${ROS_DISTRO}"
                     return 0
                   fi
@@ -392,7 +392,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=robot-ci-${{ matrix.distro }}-arm64
       - name: Sim MCU (firmware) + SLAM + Nav2 smoke test
         run: |
-          docker run --rm --network none \
+          timeout -k 30 600 docker run --rm --network none --shm-size=512m \
             -e ROS_DISTRO=${{ matrix.distro }} \
             -e ROS_DOMAIN_ID=99 \
             -e ROS_LOCALHOST_ONLY=1 \
@@ -424,7 +424,7 @@ jobs:
               wait_topic() {
                 local topic="$1" deadline=$(( $(date +%s) + 45 ))
                 while [ "$(date +%s)" -lt "$deadline" ]; do
-                  if timeout 10 ros2 topic echo --once "$topic" >/dev/null 2>&1; then
+                  if timeout -k 5 10 ros2 topic echo --once "$topic" >/dev/null 2>&1; then
                     echo "OK: $topic published on ${ROS_DISTRO}"
                     return 0
                   fi
