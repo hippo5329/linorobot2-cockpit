@@ -154,3 +154,53 @@ def test_the_tool_opens_a_by_path_port(monkeypatch):
     for bad in ("/dev/serial/../../etc/passwd", "/dev/ttyUSB0; reboot", "/etc/passwd"):
         with pytest.raises(routes_tool.Unavailable):
             routes_tool._serial_port(r, bad)
+
+
+def test_open_serial_reflashes_when_board_firmware_git_differs(monkeypatch):
+    """Opening the tool verifies the board's [fw] git= commit and reflashes if stale."""
+    import lino_tool
+
+    banners = [
+        "[fw] linorobot2_hardware app=base distro=native built=2026-12-26 git=old1111 uid=ABCD",
+        "[fw] linorobot2_hardware app=base distro=native built=2026-12-27 git=new2222 uid=ABCD",
+    ]
+    reflashed = []
+
+    class _FakeSerialLink:
+        def __init__(self, port, baud, env):
+            self.port, self.baud, self.env = port, baud, env
+            self.closed = False
+            self._banner = banners.pop(0)
+
+        def reboot(self):
+            return True
+
+        def write(self, data):
+            pass
+
+        def read(self):
+            return b""
+
+        def keepalive(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    def fake_catch(session, seconds=15.0):
+        session._lines.append(session.link._banner)
+        session._lines.append("[tool] ready -- 'help' lists the commands")
+        return True
+
+    monkeypatch.setattr(lino_tool, "SerialLink", _FakeSerialLink)
+    monkeypatch.setattr(routes_tool, "_catch_window", fake_catch)
+    monkeypatch.setattr(routes_tool, "_expected_firmware_git", lambda env: "new2222")
+    monkeypatch.setattr(routes_tool, "_reflash_board", lambda r, port, wifi=False: reflashed.append((port, wifi)))
+    monkeypatch.setattr(routes_tool, "release_agent_port", lambda port=None: None)
+    monkeypatch.setattr(routes_tool.agent_runner, "is_busy", lambda: False)
+
+    r = {"robot": "bare_pico2", "pio_env": "pico2", "env": {"baud": 921600},
+         "params_path": "/config/bare_pico2_config.yaml", "tgt": {}}
+    sess = routes_tool._open_serial(r, "/dev/ttyACM1")
+    assert reflashed == [("/dev/ttyACM1", False)]
+    assert routes_tool._board_git_from_lines(sess._lines) == "new2222"

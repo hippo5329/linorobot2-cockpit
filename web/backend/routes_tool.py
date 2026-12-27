@@ -19,6 +19,8 @@ import json
 import os
 import re
 import shlex
+import subprocess
+import sys
 import time
 
 from fastapi import HTTPException, Request
@@ -140,7 +142,57 @@ def _catch_window(session, seconds: float = WINDOW_S) -> bool:
     return _until_ready(session, seconds, knock=True)
 
 
-def _open_serial(r: dict, port: str):
+def _board_git_from_lines(lines) -> str:
+    """Return the `git=<hash>` reported in the board's [fw] boot banner, or ''."""
+    import mcu_probe
+    for ln in lines:
+        m = mcu_probe.BANNER_RE.search(str(ln))
+        if m:
+            return (m.group("git") or "").strip()
+    return ""
+
+
+def _expected_firmware_git(pio_env: str) -> str:
+    """The firmware git commit this cockpit expects on the board, or '' if unknown."""
+    if not pio_env:
+        return ""
+    try:
+        import mcu_probe
+        local = mcu_probe.local_build(pio_env)
+        return str((local or {}).get("git") or "").strip()
+    except Exception:
+        return ""
+
+
+def _reflash_board(r: dict, port: str, wifi: bool = False) -> None:
+    """Fetch and flash this cockpit's prebuilt base firmware onto a stale board."""
+    import fetch_prebuilt
+    flash_env = mcu_identity.pio_env_for(r["pio_env"], "pico2")
+    profile = fetch_prebuilt.profile_for_env(flash_env)
+    baud = int(r["env"].get("baud") or 921600)
+    fetch_cmd = [sys.executable, os.path.join(REPO_ROOT, "scripts", "fetch_prebuilt.py"), flash_env]
+    res = subprocess.run(fetch_cmd, capture_output=True, text=True, timeout=180)
+    if res.returncode != 0:
+        tail = ((res.stderr or "") + "\n" + (res.stdout or "")).strip().splitlines()[-3:]
+        raise Unavailable(f"Board firmware is outdated and prebuilt fetch failed: {' | '.join(tail)}")
+    flash_cmd = [
+        sys.executable, os.path.join(REPO_ROOT, "scripts", "flash_mcu.py"),
+        "--prebuilt", profile,
+        "--port", str(port),
+        "--params", r["params_path"],
+        "--firmware-name", "base",
+        "--app", "base",
+        "--baud", str(baud),
+    ]
+    if wifi and not os.path.exists(str(port)):
+        flash_cmd.append("--ota")
+    res = subprocess.run(flash_cmd, capture_output=True, text=True, timeout=300)
+    if res.returncode != 0:
+        tail = ((res.stderr or "") + "\n" + (res.stdout or "")).strip().splitlines()[-3:]
+        raise Unavailable(f"Automatic firmware reflash failed: {' | '.join(tail)}")
+
+
+def _open_serial(r: dict, port: str, allow_reflash: bool = True):
     import lino_tool
     baud = int(r["env"].get("baud") or 921600)
     env = r["pio_env"] or ""
@@ -162,10 +214,21 @@ def _open_serial(r: dict, port: str):
         link.close()
         raise Unavailable("The board did not enter the tool: its firmware may predate the tool "
                           "(flash the MCU first), or its tool_wait is 0.")
+    expected_git = _expected_firmware_git(env)
+    board_git = _board_git_from_lines(session._lines)
+    if expected_git and board_git != expected_git:
+        link.close()
+        if allow_reflash:
+            print(f"[tool] firmware mismatch on {port}: board git={board_git or 'unknown'} "
+                  f"!= expected {expected_git}; reflashing...")
+            _reflash_board(r, port, wifi=False)
+            return _open_serial(r, port, allow_reflash=False)
+        raise Unavailable(f"Board firmware still reports git={board_git or 'unknown'} after "
+                          f"reflash (expected {expected_git}).")
     return session
 
 
-def _open_wifi(r: dict):
+def _open_wifi(r: dict, allow_reflash: bool = True):
     import lino_tool
     import mcu_env
     import wifi_boards
@@ -185,6 +248,16 @@ def _open_wifi(r: dict):
     if not ip:
         raise Unavailable(f"{r['robot']} is not on the network (no answer to a ping): is it "
                           "powered, and on the Wi-Fi its env names?")
+    expected_git = _expected_firmware_git(r["pio_env"])
+    board_git = str((entry or {}).get("git") or "").strip()
+    if expected_git and board_git != expected_git:
+        if allow_reflash:
+            print(f"[tool] Wi-Fi firmware mismatch on {ip}: board git={board_git or 'unknown'} "
+                  f"!= expected {expected_git}; reflashing via OTA...")
+            _reflash_board(r, str(r["tgt"].get("serial_port") or "/dev/ttyUSB0"), wifi=True)
+            return _open_wifi(r, allow_reflash=False)
+        raise Unavailable(f"Wi-Fi board firmware still reports git={board_git or 'unknown'} "
+                          f"after OTA reflash (expected {expected_git}).")
     ping_port = int(env.get("ping_port") or 3233)
     if not lino_tool.request_tool_udp(ip, ping_port, password):
         raise Unavailable("The board refused or did not answer lino-tool (see the server log).")
