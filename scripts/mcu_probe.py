@@ -375,10 +375,13 @@ def local_build(env: str, prebuilt_dir: str = None) -> dict:
     if rev and git("status", "--porcelain"):
         rev += "+"
     if not rev:
-        stamp = os.path.join(REPO_ROOT, "firmware", ".git_rev")
-        if os.path.isfile(stamp):
-            words = open(stamp).read().split()
-            rev = words[0][:8] if words else "unknown"
+        for stamp in (os.path.join(REPO_ROOT, "firmware", ".git_rev"), "/ws/BUILD_COMMIT"):
+            if os.path.isfile(stamp):
+                words = open(stamp).read().split()
+                cand = words[0][:7] if words else ""
+                if cand and cand.lower() != "unknown":
+                    rev = cand
+                    break
     info = {"git": rev or "unknown", "distro": distro_for_env(env), "source": "build"}
 
     build_dir = os.path.join(REPO_ROOT, "firmware", ".pio", "build", env)

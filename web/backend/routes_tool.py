@@ -159,9 +159,26 @@ def _expected_firmware_git(pio_env: str) -> str:
     try:
         import mcu_probe
         local = mcu_probe.local_build(pio_env)
-        return str((local or {}).get("git") or "").strip()
+        git = str((local or {}).get("git") or "").strip()
+        if not git or git.lower() == "unknown":
+            return ""
+        return git
     except Exception:
         return ""
+
+
+def _git_matches(board_git: str, expected_git: str) -> bool:
+    """True when board_git matches expected_git (handles 7- vs 8-char short hashes)."""
+    b = (board_git or "").strip().lower()
+    e = (expected_git or "").strip().lower()
+    if not b or not e or b == "unknown" or e == "unknown":
+        return False
+    if b == e:
+        return True
+    # Match when one is a prefix of the other (min 7 hex chars) and neither is dirty ('+').
+    if "+" not in b and "+" not in e and len(b) >= 7 and len(e) >= 7:
+        return b.startswith(e) or e.startswith(b)
+    return False
 
 
 def _reflash_board(r: dict, port: str, wifi: bool = False) -> None:
@@ -216,7 +233,7 @@ def _open_serial(r: dict, port: str, allow_reflash: bool = True):
                           "(flash the MCU first), or its tool_wait is 0.")
     expected_git = _expected_firmware_git(env)
     board_git = _board_git_from_lines(session._lines)
-    if expected_git and board_git != expected_git:
+    if expected_git and not _git_matches(board_git, expected_git):
         link.close()
         if allow_reflash:
             print(f"[tool] firmware mismatch on {port}: board git={board_git or 'unknown'} "
@@ -250,7 +267,7 @@ def _open_wifi(r: dict, allow_reflash: bool = True):
                           "powered, and on the Wi-Fi its env names?")
     expected_git = _expected_firmware_git(r["pio_env"])
     board_git = str((entry or {}).get("git") or "").strip()
-    if expected_git and board_git != expected_git:
+    if expected_git and not _git_matches(board_git, expected_git):
         if allow_reflash:
             print(f"[tool] Wi-Fi firmware mismatch on {ip}: board git={board_git or 'unknown'} "
                   f"!= expected {expected_git}; reflashing via OTA...")

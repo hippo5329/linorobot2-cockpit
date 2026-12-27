@@ -204,3 +204,16 @@ def test_open_serial_reflashes_when_board_firmware_git_differs(monkeypatch):
     sess = routes_tool._open_serial(r, "/dev/ttyACM1")
     assert reflashed == [("/dev/ttyACM1", False)]
     assert routes_tool._board_git_from_lines(sess._lines) == "new2222"
+
+
+def test_expected_firmware_git_ignores_unknown_and_matches_prefixes(monkeypatch):
+    import mcu_probe
+    monkeypatch.setattr(mcu_probe, "local_build", lambda env: {"git": "unknown"})
+    assert routes_tool._expected_firmware_git("pico2") == ""
+    monkeypatch.setattr(mcu_probe, "local_build", lambda env: {"git": "d36b1ee"})
+    assert routes_tool._expected_firmware_git("pico2") == "d36b1ee"
+    assert routes_tool._git_matches("d36b1ee", "d36b1ee7")
+    assert routes_tool._git_matches("d36b1ee7", "d36b1ee")
+    assert not routes_tool._git_matches("d36b1ee", "d36b1ee+")
+    assert not routes_tool._git_matches("unknown", "d36b1ee")
+    assert not routes_tool._git_matches("a644412", "d36b1ee")
