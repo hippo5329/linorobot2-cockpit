@@ -145,11 +145,15 @@ class SerialLink:
         if self.env.startswith("esp32"):
             if not self.open():
                 return False
+            self.s.dtr = False
             self.s.rts = True             # EN low
             time.sleep(0.1)
             self.s.rts = False
-            # An S3 on its own USB (USB-Serial/JTAG) re-enumerates on that reset: this
-            # handle is then dead. Reopen; a bridge's port simply opens again.
+            # An external USB-UART bridge (ttyUSB*, e.g. CH340/CP2102) stays attached
+            # across EN reset: closing and sleeping 0.3s drops the [fw] boot banner.
+            # Only native USB-Serial/JTAG (ttyACM*) re-enumerates and needs reopening.
+            if os.path.basename(os.path.realpath(self.port)).startswith("ttyUSB"):
+                return True
             self.s.close()
             time.sleep(0.3)
             return self.open()

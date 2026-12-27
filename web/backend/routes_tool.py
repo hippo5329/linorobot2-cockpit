@@ -234,14 +234,17 @@ def _open_serial(r: dict, port: str, allow_reflash: bool = True):
     expected_git = _expected_firmware_git(env)
     board_git = _board_git_from_lines(session._lines)
     if expected_git and not _git_matches(board_git, expected_git):
-        link.close()
         if allow_reflash:
+            link.close()
             print(f"[tool] firmware mismatch on {port}: board git={board_git or 'unknown'} "
                   f"!= expected {expected_git}; reflashing...")
             _reflash_board(r, port, wifi=False)
             return _open_serial(r, port, allow_reflash=False)
-        raise Unavailable(f"Board firmware still reports git={board_git or 'unknown'} after "
-                          f"reflash (expected {expected_git}).")
+        if board_git:
+            link.close()
+            raise Unavailable(f"Board firmware still reports git={board_git} after "
+                              f"reflash (expected {expected_git}).")
+        print(f"[tool] post-reflash banner not captured on {port}; continuing into tool.")
     return session
 
 
