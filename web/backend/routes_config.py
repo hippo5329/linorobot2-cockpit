@@ -6,6 +6,7 @@ helpers come from core.py. See core.py for the split's contract.
 """
 import copy
 import ipaddress
+import math
 import os
 import re
 import shutil
@@ -518,6 +519,27 @@ def get_robot_config(distro: str = "lyrical"):
     }
 
 
+def _validate_robot_config_dict(parsed: Any) -> None:
+    """Reject malformed YAML structures or non-positive kinematics before writing."""
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="robot_config.yaml must be a YAML mapping")
+    kine = parsed.get("kinematics")
+    if isinstance(kine, dict):
+        for key in ("wheel_diameter", "lr_wheels_distance", "max_rpm", "counts_per_rev"):
+            if key in kine and kine[key] is not None:
+                val = kine[key]
+                if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val <= 0:
+                    raise HTTPException(status_code=400, detail=f"kinematics.{key} must be a positive number, not {val!r}")
+        if "max_rpm_ratio" in kine and kine["max_rpm_ratio"] is not None:
+            val = kine["max_rpm_ratio"]
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or not (0 < val <= 1):
+                raise HTTPException(status_code=400, detail=f"kinematics.max_rpm_ratio must be in (0, 1], not {val!r}")
+        if "pwm_bits" in kine and kine["pwm_bits"] is not None:
+            val = kine["pwm_bits"]
+            if isinstance(val, bool) or not isinstance(val, int) or not (1 <= val <= 16):
+                raise HTTPException(status_code=400, detail=f"kinematics.pwm_bits must be an integer 1..16, not {val!r}")
+
+
 @app.post("/api/robot_config")
 async def save_robot_config(request: Request):
     content_type = request.headers.get("content-type", "")
@@ -528,7 +550,11 @@ async def save_robot_config(request: Request):
         body = await request.body()
         raw_yaml = body.decode("utf-8")
     if raw_yaml:
-        yaml.safe_load(raw_yaml)
+        try:
+            parsed = yaml.safe_load(raw_yaml)
+        except yaml.YAMLError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid YAML: {exc}")
+        _validate_robot_config_dict(parsed)
         active_path = get_active_params_path()
         with open(active_path, "w") as f:
             f.write(raw_yaml)

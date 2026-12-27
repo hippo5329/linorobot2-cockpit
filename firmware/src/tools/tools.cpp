@@ -148,13 +148,12 @@ AppMode toolSelect(void)
 const char *toolName(AppMode mode) { return mode == APP_TOOL ? app_name : "base"; }
 
 // ---------------------------------------------------------------------------
-// Refusals, per command, by what it tests (user, 2026-10-04): a simulated subsystem
-// has nothing to measure. Same rules as scripts/mcu_env.py tool_refusal.
+// Refusals, per command, by what it tests: `adc` needs a real battery; `acc` refuses
+// simulated wheels itself (test_acc.cpp). `motor`, `motors` and `ramp` run on simulated
+// wheels too (Sim MCU and bare boards in sim mode), driving the realistic wheel model.
 static const char *simulatedFor(const char *cmd)
 {
     if (toolWalk()) return NULL;       // the Sim MCU's walkthrough: its models are the parts
-    if (!strcmp(cmd, "motor") || !strcmp(cmd, "motors") || !strcmp(cmd, "ramp"))
-        return envInt("sim_wheel", 0) == 1 ? "the wheels" : NULL;
     if (!strcmp(cmd, "adc"))
         return envInt("sim_battery", 0) == 1 ? "the battery" : NULL;
     return NULL;     // acc says so itself, in the words test_acc_run.py waits for
@@ -215,8 +214,8 @@ void toolMotorsOff(void)
 {
     for (int i = 0; i < 4; i++) {
         if (motor_controllers[i]) motor_controllers[i]->spin(0);
-        // the Sim MCU's walkthrough: the wheel model stops too (a real encoder ignores it)
-        if (toolWalk() && motor_encoders[i]) motor_encoders[i]->feed(0);
+        // Sim MCU or bare board in sim mode: stop the wheel model too (a real encoder ignores it).
+        if ((toolWalk() || wheelsAreSim()) && motor_encoders[i]) motor_encoders[i]->feed(0);
     }
 }
 

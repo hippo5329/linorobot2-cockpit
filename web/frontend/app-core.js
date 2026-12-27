@@ -1366,9 +1366,10 @@ async function selectRobot(name, byUser = true) {
     }
 
     logLine(`[console] active robot -> ${state.robot_name}  (${res.robot_config_path || "<robot>_config.yaml"})`);
-    // Tabs 1-4 show the robot that is now active. They kept the previous one's
-    // fields, so a Save after switching robots wrote them into the new robot.
+    // Tabs 1-4 and the Settings YAML editor show the robot that is now active. They kept
+    // the previous one's fields, so a Save after switching robots wrote them into the new robot.
     if (typeof loadHardwareConfig === "function") await loadHardwareConfig();
+    if (typeof loadRobotConfig === "function") await loadRobotConfig();
     refreshStatus();
   } catch (e) {
     logLine(`[console] robot select failed: ${e}`);

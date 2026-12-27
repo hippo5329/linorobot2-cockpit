@@ -1193,7 +1193,9 @@ function initCockpitDashboard() {
     }
 
     try {
-      const res = await fetch("/api/topics/verify");
+      const distro = typeof getDistro === "function" ? getDistro() : "";
+      const url = distro ? `/api/topics/verify?distro=${encodeURIComponent(distro)}` : "/api/topics/verify";
+      const res = await fetch(url);
       const json = await res.json();
       if (json.raw) logLine(json.raw);
 

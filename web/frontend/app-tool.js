@@ -55,9 +55,9 @@ function toolSetControls() {
   const open = tool.open;
   const checks = $t("tool-checks"), wheel = $t("tool-wheel");
   if (checks) checks.disabled = !open;
-  if (wheel) wheel.disabled = !open || tool.simulatedWheels;
+  if (wheel) wheel.disabled = !open;
   for (const b of document.querySelectorAll("#tool-panel .tool-drive")) {
-    b.disabled = !open || tool.simulatedWheels;
+    b.disabled = !open;
   }
   for (const b of document.querySelectorAll("#tool-panel .tool-probe-stop")) {
     b.disabled = !open;
@@ -83,7 +83,7 @@ function toolSetControls() {
   }
   const note = $t("tool-wheel-note");
   if (note) note.textContent = tool.simulatedWheels
-    ? "This robot's config simulates its wheels: the tool runs on real parts only. Turn the simulation off on the Sensors tab and press Flash MCU."
+    ? "[simulated] Simulated wheels (sim_wheel=1): motor commands drive the realistic wheel model and report simulated RPM."
     : "";
 }
 

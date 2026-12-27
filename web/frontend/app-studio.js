@@ -559,11 +559,15 @@ function downloadFile(filename, content, type = "text/yaml;charset=utf-8") {
   }, 100);
 }
 
-async function loadRobotConfig() {
+let robotConfigLoadSeq = 0;
+
+async function loadRobotConfig(opts = {}) {
+  const seq = ++robotConfigLoadSeq;
   try {
     const distro = getDistro();
     const res = await fetch(`/api/robot_config?distro=${distro}`);
     const data = await res.json();
+    if (seq !== robotConfigLoadSeq) return;
     state.robot_config = data;
     const lino = data.linorobot2 || {};
 
@@ -607,7 +611,7 @@ async function loadRobotConfig() {
     if (editor && data.yaml) editor.value = data.yaml;
 
     const statusEl = document.getElementById("unified-status");
-    if (statusEl) statusEl.textContent = `Loaded from ${data.path}`;
+    if (statusEl && !opts.keepStatus) statusEl.textContent = `Loaded from ${data.path}`;
 
     if (typeof updateBringupSummary === "function") updateBringupSummary();
   } catch (e) {
@@ -663,6 +667,8 @@ async function saveRobotConfigFromEditor() {
   const statusEl = document.getElementById("unified-status");
   if (!editor || !editor.value.trim()) return;
   if (statusEl) statusEl.textContent = "Saving robot_config.yaml...";
+  // Bump the load sequence so any in-flight loadRobotConfig() cannot overwrite the user's edit.
+  robotConfigLoadSeq++;
   try {
     const distro = getDistro();
     const res = await fetch("/api/robot_config", {
@@ -671,13 +677,14 @@ async function saveRobotConfigFromEditor() {
       body: JSON.stringify({ yaml: editor.value, distro }),
     });
     const data = await res.json();
-    if (data.status === "saved") {
+    if (res.ok && data.status === "saved") {
       if (statusEl) statusEl.innerHTML = `<span style="color: var(--accent-ok);">✓ Saved ${data.path}</span>`;
-      loadRobotConfig();
+      await loadRobotConfig({ keepStatus: true });
+      if (typeof loadHardwareConfig === "function") await loadHardwareConfig();
       logLine(`[console] robot_config.yaml saved (single source of truth)`);
       refreshConfigGit();
     } else {
-      if (statusEl) statusEl.textContent = data.error || "Save failed";
+      if (statusEl) statusEl.textContent = data.detail || data.error || "Save failed";
     }
   } catch (e) {
     if (statusEl) statusEl.textContent = `Error: ${e.message}`;

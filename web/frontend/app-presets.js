@@ -112,8 +112,13 @@ async function adoptRobotReply(res) {
     }
     if (window.__syncControllerSelects) window.__syncControllerSelects(sil, "cfg-mcu");
   }
+  if (state.status && state.config) {
+    state.status = Object.assign({}, state.status, { config: state.config });
+  }
   if (typeof loadHardwareConfig === "function") await loadHardwareConfig();
+  if (typeof loadRobotConfig === "function") await loadRobotConfig();
   syncSimForDesign();
+  if (typeof noBoardSwitch === "function" && state.status) noBoardSwitch(state.status);
   updateReferenceDesigns(document.getElementById("cfg-mcu")?.value);
   if (typeof refreshSaveState === "function") refreshSaveState();
 }

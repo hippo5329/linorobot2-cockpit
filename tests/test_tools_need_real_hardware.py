@@ -27,11 +27,12 @@ def _simulated_for() -> str:
     return SRC[SRC.index("static const char *simulatedFor"):SRC.index("bool toolI2cUnassigned")]
 
 
-def test_the_drive_commands_need_real_wheels():
+def test_the_drive_commands_run_on_simulated_wheels():
     fn = _simulated_for()
     for cmd in ("motor", "motors", "ramp"):
-        assert f'"{cmd}"' in fn, f"`{cmd}` is not refused on simulated wheels"
-    assert '"sim_wheel"' in fn
+        assert f'"{cmd}"' not in fn, f"`{cmd}` should drive the realistic wheel model when sim_wheel=1"
+    motors = open(os.path.join(TOOLS, "test_motors.cpp")).read()
+    assert "wheelsAreSim()" in motors and "motor_encoders[m]->feed(pwm)" in motors
 
 
 def test_adc_needs_a_real_battery():

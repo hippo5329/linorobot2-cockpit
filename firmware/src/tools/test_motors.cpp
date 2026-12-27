@@ -160,11 +160,11 @@ static void pollEncoders(unsigned ms, unsigned edges[4][2], int level[4][2])
             if (toolStopRequested())
                 toolAbort(toolStopReason());
         }
-        // The Sim MCU's walkthrough: step the wheel models at 50 Hz, as base's control loop
-        // does. Read once a second, each step was a gap past the model's 1 s re-seed guard,
-        // and a wheel could read 0 RPM for seconds while it was driven.
+        // Simulated wheels (Sim MCU or bare board in sim mode): step the wheel models at
+        // 50 Hz, as base's control loop does. Read once a second, each step was a gap past
+        // the model's 1 s re-seed guard, and a wheel could read 0 RPM while driven.
         static unsigned long walk_ms = 0;
-        if (toolWalk() && millis() - walk_ms >= 20) {
+        if ((toolWalk() || wheelsAreSim()) && millis() - walk_ms >= 20) {
             walk_ms = millis();
             for (int m = 0; m < 4; m++)
                 if (motor_encoders[m]) motor_encoders[m]->getRPM();
@@ -219,8 +219,9 @@ void oneBegin(void)
     one_t0 = millis();
     const int only = envInt("tm_only", 0);
     const long secs = envInt("tm_secs", 120);
-    if (only == 5) Serial.printf("MOTORS ALL at %d %%", envInt("tm_pct", 25));
-    else           Serial.printf("MOTOR %d at %d %%", only, envInt("tm_pct", 25));
+    const char *sim_tag = wheelsAreSim() ? " [simulated]" : "";
+    if (only == 5) Serial.printf("MOTORS ALL at %d %%%s", envInt("tm_pct", 25), sim_tag);
+    else           Serial.printf("MOTOR %d at %d %%%s", only, envInt("tm_pct", 25), sim_tag);
     if (secs > 0) Serial.printf(" for %ld s -- 'stop' ends it\n", secs);
     else          Serial.println(" until 'stop'");
 }
@@ -322,16 +323,16 @@ void rampBegin(void)
     ramp_dir = 1;
     ramp_found[0] = ramp_found[1] = -1;
     ramp_t = millis();
-    Serial.printf("RAMP motor %d: 0 to %d %% forward, then reverse, 1 %% every 250 ms -- 'stop' "
-                  "ends it\n", ramp_wheel, ramp_max);
+    Serial.printf("RAMP motor %d%s: 0 to %d %% forward, then reverse, 1 %% every 250 ms -- 'stop' "
+                  "ends it\n", ramp_wheel, wheelsAreSim() ? " [simulated]" : "", ramp_max);
 }
 
-// The Sim MCU's walkthrough (toolWalk(), host build only): what a command gives a motor also
+// Simulated wheels (Sim MCU or bare board in sim mode): what a command gives a motor also
 // feeds the wheel model, as base's control loop does -- so the wheel turns and counts. A real
-// encoder's feed() does nothing, and on a board toolWalk() is false.
+// encoder's feed() does nothing.
 static void walkFeed(int m, int pwm)
 {
-    if (toolWalk() && m >= 0 && m < 4 && motor_encoders[m]) motor_encoders[m]->feed(pwm);
+    if ((toolWalk() || wheelsAreSim()) && m >= 0 && m < 4 && motor_encoders[m]) motor_encoders[m]->feed(pwm);
 }
 
 bool rampStep(void)

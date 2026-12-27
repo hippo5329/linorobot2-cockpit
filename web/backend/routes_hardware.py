@@ -1092,7 +1092,8 @@ VERIFY_DEADLINE_S = VERIFY_TIMEOUT_S * (1 + VERIFY_RETRIES) + 15.0
 
 
 @app.get("/api/topics/verify")
-def api_verify_topics(no_scan: bool = False, distro: str = "lyrical"):
+def api_verify_topics(no_scan: bool = False, distro: str = ""):
+    distro = (distro or "").strip() or os.environ.get("ROS_DISTRO", "lyrical")
     verify_script = os.path.join(REPO_ROOT, "scripts", "verify_topics.py")
     # /scan only where bringup health expects one (runners.expected_scan): a bare ESP32 in Sim
     # mode has no scan source, and the audit drew a red /scan beside a healthy bringup (2026-10-19).
