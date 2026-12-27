@@ -56,9 +56,10 @@ def test_tool_ui_keeps_motor_probe_enabled_for_simulated_wheels():
 
 
 def test_post_robot_config_rejects_bad_yaml_and_zero_numerics(tmp_path, monkeypatch):
+    fastapi = pytest.importorskip("fastapi")
+    HTTPException = fastapi.HTTPException
     if WEB_BACKEND not in sys.path:
         sys.path.insert(0, WEB_BACKEND)
-    from fastapi import HTTPException
     import routes_config
 
     cfg = tmp_path / "test_robot_config.yaml"
